@@ -146,7 +146,28 @@ impl Recorder {
         let settings = self.settings.get();
         self.publish(app, starting_status(&settings));
 
-        match self.spawn_session(app, settings.clone(), origin).await {
+        let mut attempt = 0;
+        let mut session_settings = settings.clone();
+        let spawned = loop {
+            match self.spawn_session(app, session_settings.clone(), origin).await {
+                Ok(session) => break Ok(session),
+                Err(err) if attempt == 0 && is_stream_loss(&err.to_string()) => {
+                    attempt += 1;
+                    // The saved restore token can point at the stream that just
+                    // vanished; drop it so the portal makes a fresh one.
+                    if let Some(monitor) = session_settings.capture_monitor.as_mut() {
+                        monitor.restore_token = None;
+                    }
+                    log::warn!(
+                        "screen capture stream was lost while starting ({err}); asking the portal again"
+                    );
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                }
+                Err(err) => break Err(err),
+            }
+        };
+
+        match spawned {
             Ok(session) => {
                 // spawn_session may have persisted the monitor it just picked.
                 let settings = self.settings.get();
@@ -610,6 +631,12 @@ impl Recorder {
             origin,
         })
     }
+}
+
+/// A PipeWire screen stream that vanished (portal session ended, node gone).
+fn is_stream_loss(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("target not found") || lower.contains("stream error")
 }
 
 fn starting_status(settings: &Settings) -> RecorderStatus {
