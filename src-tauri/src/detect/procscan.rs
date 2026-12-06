@@ -27,7 +27,7 @@ const STEAM_ID_VARS: [&str; 3] = ["SteamAppId", "SteamGameId", "SteamOverlayGame
 /// Process names that are part of a launcher or a runtime rather than a game.
 /// Compared case-insensitively as prefixes, e.g. `wine64-preloader` and
 /// `steamwebhelper` are both launcher processes.
-const IGNORED_PREFIXES: [&str; 11] = [
+const IGNORED_PREFIXES: [&str; 19] = [
     "steam",
     "wine",
     "proton",
@@ -39,6 +39,15 @@ const IGNORED_PREFIXES: [&str; 11] = [
     "heroic",
     "lutris",
     "shmingus-clips",
+    // Epic launcher and its helpers, and anti-cheat runtimes.
+    "epicgameslauncher",
+    "epicwebhelper",
+    "epiconlineservices",
+    "easyanticheat",
+    "eac_",
+    "eosoverlay",
+    "start_protected_game",
+    "legendary",
 ];
 
 /// Parse a NUL-separated `/proc/<pid>/environ` block.
@@ -149,9 +158,11 @@ fn is_ignored_name(name: &str) -> bool {
     if lower.is_empty() {
         return false;
     }
-    IGNORED_PREFIXES
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
+    IGNORED_PREFIXES.iter().any(|prefix| {
+        // `/proc/<pid>/comm` is truncated to 15 characters, so an ignored
+        // name that is longer must still match its truncated form.
+        lower.starts_with(prefix) || (lower.len() >= 6 && prefix.starts_with(&lower))
+    })
 }
 
 /// Launchers, runtimes and Shmingus Clips itself inherit the same environment as the
@@ -204,23 +215,84 @@ pub fn candidate_from_env(pid: u32, env: &HashMap<String, String>) -> Option<Gam
     None
 }
 
+/// Games recognised by their process name, for launchers that export no
+/// usable environment (Epic's Linux client, or processes a kernel anti-cheat
+/// makes unreadable).
+pub fn candidate_from_process(
+    pid: u32,
+    comm: &str,
+    exe: Option<&Path>,
+) -> Option<GameInfo> {
+    let comm = comm.to_ascii_lowercase();
+    let file = exe
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if comm.starts_with("fortniteclient") || file.starts_with("fortniteclient") {
+        return Some(GameInfo {
+            id: "epic:fortnite".into(),
+            name: "Fortnite".into(),
+            source: GameSource::Epic,
+            pid: Some(pid),
+        });
+    }
+
+    // Other Epic Linux builds: <Dir>/<Game>-Shipping[-Linux]/<Game>-Shipping.
+    let looks_epic = exe
+        .map(|path| {
+            let lower = path.to_string_lossy().to_ascii_lowercase();
+            lower.contains("/epic games/") || lower.contains("/com.epicgames/")
+        })
+        .unwrap_or(false);
+    if !looks_epic {
+        return None;
+    }
+    let stem = file
+        .split("-shipping")
+        .next()
+        .unwrap_or(&file)
+        .trim_end_matches(".exe");
+    if stem.is_empty() || stem == file && !comm.contains("shipping") {
+        return None;
+    }
+    let display = stem
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(GameInfo {
+        id: format!("epic:{}", stem.to_ascii_lowercase()),
+        name: display,
+        source: GameSource::Epic,
+        pid: Some(pid),
+    })
+}
+
 /// Every process under `proc_root` that belongs to a game.
 pub fn scan(proc_root: &Path) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     for pid in list_pids(proc_root) {
         // A process may exit between `read_dir` and this read: skip it.
-        let Some(env) = read_environ(proc_root, pid) else {
-            continue;
-        };
-        if !looks_like_game(&env) {
-            continue;
-        }
         let comm = read_comm(proc_root, pid).unwrap_or_default();
         let exe = read_exe(proc_root, pid);
         if is_ignored_process(&comm, exe.as_deref()) {
             continue;
         }
-        let Some(info) = candidate_from_env(pid, &env) else {
+        // The environment is the richest signal (Steam, Heroic). Some
+        // processes hide it from kernel anti-cheat, so a known process name is
+        // the fallback rather than giving up.
+        let from_env = read_environ(proc_root, pid)
+            .filter(|env| looks_like_game(env))
+            .and_then(|env| candidate_from_env(pid, &env));
+        let Some(info) = from_env.or_else(|| candidate_from_process(pid, &comm, exe.as_deref()))
+        else {
             continue;
         };
         let start_time = read_start_time(proc_root, pid).unwrap_or(0);
@@ -327,6 +399,36 @@ mod tests {
                 "/home/user/shmingus-clips/src-tauri/target/debug/shmingus-clips"
             ))
         ));
+    }
+
+    #[test]
+    fn recognises_fortnite_and_epic_builds_by_process_name() {
+        let fortnite = candidate_from_process(7, "FortniteClient-", None).expect("fortnite");
+        assert_eq!(fortnite.id, "epic:fortnite");
+        assert_eq!(fortnite.name, "Fortnite");
+        assert_eq!(fortnite.source, GameSource::Epic);
+
+        let exe = Path::new("/games/Epic Games/Alan Wake 2/AlanWake2-Shipping/AlanWake2-Shipping");
+        let epic = candidate_from_process(9, "AlanWake2-Shipp", Some(exe)).expect("epic build");
+        assert_eq!(epic.name, "Alanwake2");
+        assert_eq!(epic.source, GameSource::Epic);
+
+        assert!(candidate_from_process(11, "bash", Some(Path::new("/usr/bin/bash"))).is_none());
+    }
+
+    #[test]
+    fn anti_cheat_and_epic_helpers_are_ignored() {
+        for comm in [
+            "EasyAntiCheat",
+            "EasyAntiCheat_",
+            "EpicGamesLauncher",
+            "EpicWebHelper",
+            "EpicOnlineServi",
+            "EOSOverlayRende",
+            "start_protected_game",
+        ] {
+            assert!(is_ignored_process(comm, None), "{comm} should be ignored");
+        }
     }
 
     #[test]

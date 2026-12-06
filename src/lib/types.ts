@@ -113,7 +113,7 @@ export interface AudioDevice {
   isDefault: boolean;
 }
 
-export type GameSource = "steam" | "lutris" | "heroic" | "process" | "manual";
+export type GameSource = "steam" | "lutris" | "heroic" | "epic" | "process" | "manual";
 
 export interface GameInfo {
   id: string;

@@ -22,8 +22,10 @@ Tauri 2 + React frontend.
   know it worked even when a fullscreen game hides notifications (toggle in
   Settings → App).
 - **Game detection and auto-capture** - recognises Steam games from `/proc`
-  environment + appmanifest files across all Steam libraries (Heroic best
-  effort). With auto-start on (default), Shmingus Clips asks for screen permission
+  environment + appmanifest files across all Steam libraries, Heroic titles
+  from their launch environment, and Epic builds (Fortnite included) by
+  process name, which still works when a kernel anti-cheat hides the
+  environment. With auto-start on (default), Shmingus Clips asks for screen permission
   once at launch, starts the buffer when a game launches, saves the buffered
   moments when it exits (a crash looks the same as a quit to the detector),
   and stops. Manual Start/Stop still works and is never auto-stopped.
@@ -152,8 +154,14 @@ with `Range` support, reachable only by library clip id.
 - Wayland only; X11 sessions are not supported.
 - Monitor capture, not automatic per-window capture (see above).
 - No in-game overlay.
-- Game detection covers Steam (full) and Heroic (best effort); Lutris is not
-  installed on this machine and is not guessed at.
+- Game detection covers Steam (full), Heroic via its launch environment, and
+  Epic/Fortnite by process name. Lutris is not installed on this machine and is
+  not guessed at.
+- **Anti-cheat friendly**: Shmingus Clips never injects into a game, draws an
+  overlay inside it, reads its memory or simulates input. Detection reads only
+  `/proc` names and environments, and capture goes through the desktop portal,
+  so EAC-protected titles such as Fortnite run alongside it. The game and the
+  anti-cheat still decide whether screen capture is allowed.
 - The replay buffer is held on disk as 1-second TS fragments, so a clip can be
   up to ~1s shorter than the configured window.
 
