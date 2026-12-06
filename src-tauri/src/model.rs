@@ -216,6 +216,8 @@ pub enum GameSource {
     Lutris,
     #[serde(rename = "heroic")]
     Heroic,
+    #[serde(rename = "epic")]
+    Epic,
     #[serde(rename = "process")]
     Process,
     #[serde(rename = "manual")]
