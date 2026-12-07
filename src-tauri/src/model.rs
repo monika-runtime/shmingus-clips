@@ -106,6 +106,9 @@ pub struct Settings {
     /// Play a short chime when a clip is saved (notifications are often hidden
     /// by fullscreen games).
     pub clip_sound: bool,
+    /// Processes the person added by hand, so detection does not need a
+    /// launcher manifest for them.
+    pub custom_games: Vec<CustomGame>,
     /// Base URL of the self-hosted share service, e.g. https://clips.shmingus.net
     pub share_base_url: String,
     /// Compatibility: draw with software rendering. Works around WebKitGTK's
@@ -134,6 +137,7 @@ impl Default for Settings {
             launch_at_login: false,
             notify_on_clip: true,
             clip_sound: true,
+            custom_games: Vec::new(),
             share_base_url: "https://clips.shmingus.net".into(),
             software_rendering: false,
             max_width: 1920,
@@ -204,6 +208,16 @@ pub struct MicLevel {
     pub peak_db: f32,
 }
 
+/// A user-defined game process.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomGame {
+    /// Process or executable name, matched case-insensitively.
+    pub process: String,
+    /// Name shown on clips; the process name when left blank.
+    pub name: String,
+}
+
 // ---------------------------------------------------------------------------
 // Detection
 // ---------------------------------------------------------------------------
@@ -218,6 +232,8 @@ pub enum GameSource {
     Heroic,
     #[serde(rename = "epic")]
     Epic,
+    #[serde(rename = "custom")]
+    Custom,
     #[serde(rename = "process")]
     Process,
     #[serde(rename = "manual")]

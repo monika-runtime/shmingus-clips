@@ -26,7 +26,8 @@ Tauri 2 + React frontend.
   from their launch environment, and Epic builds (Fortnite included) from the
   process name or the launcher's command line, which still works when a kernel
   anti-cheat hides the environment and Epic runs the game through a
-  launcher-named Proton wrapper. With auto-start on (default), Shmingus Clips asks for screen permission
+  launcher-named Proton wrapper. Games that none of those recognise can be
+  added by hand in Settings > Capture > Game awareness with a process name. With auto-start on (default), Shmingus Clips asks for screen permission
   once at launch, starts the buffer when a game launches, saves the buffered
   moments when it exits (a crash looks the same as a quit to the detector),
   and stops. Manual Start/Stop still works and is never auto-stopped.

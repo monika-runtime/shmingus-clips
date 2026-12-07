@@ -73,9 +73,16 @@ impl Detector {
                 libraries.steamapps_dirs().len()
             );
             loop {
-                let enabled = detector.settings.get().auto_detect_games;
+                let settings = detector.settings.get();
+                let enabled = settings.auto_detect_games;
                 let previous = detector.current();
-                let next = detect_in(Path::new("/proc"), &libraries, enabled, previous.as_ref());
+                let next = detect_in(
+                    Path::new("/proc"),
+                    &libraries,
+                    enabled,
+                    previous.as_ref(),
+                    &settings.custom_games,
+                );
                 // Only a change drives the capture trigger: a manual Stop while
                 // a game is still running must not be undone by the next poll.
                 if detector.publish(&app, next.clone()) {
@@ -213,11 +220,12 @@ fn detect_in(
     libraries: &steam::SteamLibraries,
     enabled: bool,
     previous: Option<&GameInfo>,
+    custom: &[crate::model::CustomGame],
 ) -> Option<GameInfo> {
     if !enabled {
         return None;
     }
-    let mut candidates = procscan::scan(proc_root);
+    let mut candidates = procscan::scan(proc_root, custom);
     resolve_steam_names(&mut candidates, libraries);
     select(&candidates, previous)
 }
@@ -353,10 +361,10 @@ mod tests {
         let libraries = steam::SteamLibraries::from_roots(Vec::new());
 
         assert_eq!(
-            detect_in(&root.path(), &libraries, true, None).map(|g| g.id),
+            detect_in(&root.path(), &libraries, true, None, &[]).map(|g| g.id),
             Some("steam:570".into())
         );
-        assert!(detect_in(&root.path(), &libraries, false, None).is_none());
+        assert!(detect_in(&root.path(), &libraries, false, None, &[]).is_none());
     }
 
     #[test]
@@ -413,7 +421,7 @@ mod tests {
         std::fs::write(pid_dir.join("stat"), stat).expect("stat");
 
         let libraries = steam::SteamLibraries::from_roots(vec![steam_root.path().to_path_buf()]);
-        let detected = detect_in(&proc_root.path(), &libraries, true, None).expect("a game");
+        let detected = detect_in(&proc_root.path(), &libraries, true, None, &[]).expect("a game");
         assert_eq!(detected.name, "Cyberpunk 2077");
         assert_eq!(detected.source, GameSource::Steam);
         assert_eq!(detected.pid, Some(300));

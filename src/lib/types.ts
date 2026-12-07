@@ -18,6 +18,10 @@ export interface AudioSettings {
   micAutoGain: boolean;
 }
 
+export interface CustomGame {
+  process: string;
+  name: string;
+}
 export interface SavedMonitor {
   id: number;
   name: string;
@@ -44,9 +48,10 @@ export interface Settings {
   notifyOnClip: boolean;
   /** Play a short chime when a clip is saved. */
   clipSound: boolean;
+  /** Processes the person added for game detection. */
+  customGames: CustomGame[];
   /** Base URL of the self-hosted share service, empty when sharing is off. */
   shareBaseUrl: string;
-  /** Optional upload token for the share service. */
   /** Compatibility: draw the interface with software rendering. */
   softwareRendering: boolean;
   maxWidth: number;
@@ -79,7 +84,7 @@ export interface AudioDevice {
   isDefault: boolean;
 }
 
-export type GameSource = "steam" | "lutris" | "heroic" | "epic" | "process" | "manual";
+export type GameSource = "steam" | "lutris" | "heroic" | "epic" | "custom" | "process" | "manual";
 
 export interface GameInfo {
   id: string;

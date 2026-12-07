@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::model::{GameInfo, GameSource};
+use crate::model::{CustomGame, GameInfo, GameSource};
 
 /// A running process that looks like a game, with the data needed to pick
 /// between several of them.
@@ -246,6 +246,48 @@ pub fn candidate_from_env(pid: u32, env: &HashMap<String, String>) -> Option<Gam
     None
 }
 
+/// Match a person's own process list before anything else, so a game with no
+/// launcher manifest still counts.
+pub fn candidate_from_custom(
+    pid: u32,
+    comm: &str,
+    exe: Option<&Path>,
+    cmdline: Option<&str>,
+    custom: &[CustomGame],
+) -> Option<GameInfo> {
+    let comm = comm.to_ascii_lowercase();
+    let file = exe
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let command = cmdline.unwrap_or_default().to_ascii_lowercase();
+    for game in custom {
+        let needle = game.process.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            continue;
+        }
+        let hit = comm == needle
+            || file == needle
+            || comm.starts_with(&needle)
+            || file.starts_with(&needle)
+            || (!command.is_empty() && command.contains(&needle));
+        if hit {
+            let name = game.name.trim();
+            return Some(GameInfo {
+                id: format!("custom:{needle}"),
+                name: if name.is_empty() {
+                    game.process.trim().to_string()
+                } else {
+                    name.to_string()
+                },
+                source: GameSource::Custom,
+                pid: Some(pid),
+            });
+        }
+    }
+    None
+}
+
 /// Games recognised by their process name, for launchers that export no
 /// usable environment (Epic's Linux client, or processes a kernel anti-cheat
 /// makes unreadable).
@@ -343,13 +385,24 @@ pub fn candidate_from_process(
 }
 
 /// Every process under `proc_root` that belongs to a game.
-pub fn scan(proc_root: &Path) -> Vec<Candidate> {
+pub fn scan(proc_root: &Path, custom: &[CustomGame]) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     for pid in list_pids(proc_root) {
         // A process may exit between `read_dir` and this read: skip it.
         let comm = read_comm(proc_root, pid).unwrap_or_default();
         let exe = read_exe(proc_root, pid);
         let cmdline = read_cmdline(proc_root, pid);
+        if let Some(info) =
+            candidate_from_custom(pid, &comm, exe.as_deref(), cmdline.as_deref(), custom)
+        {
+            let start_time = read_start_time(proc_root, pid).unwrap_or(0);
+            candidates.push(Candidate {
+                pid,
+                start_time,
+                info,
+            });
+            continue;
+        }
         let ignored = is_ignored_process(&comm, exe.as_deref());
         if ignored {
             // A Proton wrapper named like a launcher can still be the game
@@ -548,9 +601,33 @@ mod tests {
     }
 
     #[test]
+    fn custom_processes_are_matched_case_insensitively() {
+        let custom = vec![CustomGame {
+            process: "MyGame.exe".into(),
+            name: "My Game".into(),
+        }];
+        let hit = candidate_from_custom(3, "mygame.exe", None, None, &custom).expect("match");
+        assert_eq!(hit.name, "My Game");
+        assert_eq!(hit.id, "custom:mygame.exe");
+        assert_eq!(hit.source, GameSource::Custom);
+
+        let from_cmdline = candidate_from_custom(
+            4,
+            "wine-preloader",
+            None,
+            Some("/games/MyGame.exe --run"),
+            &custom,
+        )
+        .expect("cmdline match");
+        assert_eq!(from_cmdline.name, "My Game");
+
+        assert!(candidate_from_custom(5, "other", None, None, &custom).is_none());
+    }
+
+    #[test]
     #[ignore = "needs a game running on this computer"]
     fn live_proc_scan_finds_the_running_game() {
-        let found = scan(Path::new("/proc"));
+        let found = scan(Path::new("/proc"), &[]);
         println!("{found:#?}");
         assert!(!found.is_empty(), "no game detected in /proc");
     }
@@ -605,7 +682,7 @@ mod tests {
         // A non-numeric entry such as `self` or a kernel thread name.
         std::fs::create_dir_all(root.path().join("self")).ok();
 
-        let mut candidates = scan(&root.path());
+        let mut candidates = scan(&root.path(), &[]);
         candidates.sort_by_key(|c| c.pid);
         assert_eq!(
             candidates.iter().map(|c| c.pid).collect::<Vec<_>>(),
@@ -618,6 +695,6 @@ mod tests {
     #[test]
     fn scan_tolerates_a_missing_proc_root() {
         let root = TempDir::new("missing");
-        assert!(scan(&root.path().join("does-not-exist")).is_empty());
+        assert!(scan(&root.path().join("does-not-exist"), &[]).is_empty());
     }
 }
