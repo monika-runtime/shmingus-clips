@@ -98,6 +98,18 @@ pub fn read_comm(proc_root: &Path, pid: u32) -> Option<String> {
 
 /// The program a process runs. Fails for kernel threads and other users'
 /// processes, which is why every caller treats it as best effort.
+/// The process command line, NUL separators replaced by spaces. May be empty
+/// for a kernel-protected process.
+pub fn read_cmdline(proc_root: &Path, pid: u32) -> Option<String> {
+    let raw = std::fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()?;
+    let text = raw
+        .split(|byte| *byte == 0)
+        .filter_map(|part| std::str::from_utf8(part).ok())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!text.trim().is_empty()).then_some(text)
+}
+
 pub fn read_exe(proc_root: &Path, pid: u32) -> Option<PathBuf> {
     std::fs::read_link(proc_root.join(pid.to_string()).join("exe")).ok()
 }
@@ -165,6 +177,25 @@ fn is_ignored_name(name: &str) -> bool {
     })
 }
 
+/// Proton/wine wrappers that carry the game's command line. Epic's launcher
+/// starts Fortnite through a wrapper literally named `steam.exe`, which the
+/// generic ignore list would otherwise drop.
+fn is_wrapper_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "steam",
+        "wine",
+        "proton",
+        "pressure-vessel",
+        "pv-bwrap",
+        "reaper",
+        "bwrap",
+        "gamescope",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
 /// Launchers, runtimes and Shmingus Clips itself inherit the same environment as the
 /// game (Proton even reuses `SteamAppId`), so they must not be reported as the
 /// running game.
@@ -222,19 +253,55 @@ pub fn candidate_from_process(
     pid: u32,
     comm: &str,
     exe: Option<&Path>,
+    cmdline: Option<&str>,
 ) -> Option<GameInfo> {
+    let command = cmdline.unwrap_or_default().to_ascii_lowercase();
     let comm = comm.to_ascii_lowercase();
     let file = exe
         .and_then(|path| path.file_name())
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    if comm.starts_with("fortniteclient") || file.starts_with("fortniteclient") {
+    if comm.starts_with("fortniteclient")
+        || file.starts_with("fortniteclient")
+        || command.contains("fortnitebootstrapper")
+        || command.contains("/fortnitegame/")
+        || command.contains("-epicapp=fortnite")
+    {
         return Some(GameInfo {
             id: "epic:fortnite".into(),
             name: "Fortnite".into(),
             source: GameSource::Epic,
             pid: Some(pid),
         });
+    }
+
+    // Another Epic title launched through Proton: the launcher passes
+    // `-epicapp=<slug>` to the wrapper's command line.
+    if let Some(app) = command
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("-epicapp="))
+    {
+        let app = app.trim_matches('"');
+        if !app.is_empty() && app != "epicportal" {
+            let display = app
+                .split(['-', '_'])
+                .filter(|word| !word.is_empty())
+                .map(|word| {
+                    let mut chars = word.chars();
+                    match chars.next() {
+                        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                        None => String::new(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Some(GameInfo {
+                id: format!("epic:{}", app.to_ascii_lowercase()),
+                name: display,
+                source: GameSource::Epic,
+                pid: Some(pid),
+            });
+        }
     }
 
     // Other Epic Linux builds: <Dir>/<Game>-Shipping[-Linux]/<Game>-Shipping.
@@ -282,7 +349,30 @@ pub fn scan(proc_root: &Path) -> Vec<Candidate> {
         // A process may exit between `read_dir` and this read: skip it.
         let comm = read_comm(proc_root, pid).unwrap_or_default();
         let exe = read_exe(proc_root, pid);
-        if is_ignored_process(&comm, exe.as_deref()) {
+        let cmdline = read_cmdline(proc_root, pid);
+        let ignored = is_ignored_process(&comm, exe.as_deref());
+        if ignored {
+            // A Proton wrapper named like a launcher can still be the game
+            // process; its command line says so. Real anti-cheat and Epic
+            // helper names are never rescued this way.
+            let wrapper = is_wrapper_name(&comm)
+                || exe
+                    .as_deref()
+                    .and_then(|path| path.file_name())
+                    .map(|name| is_wrapper_name(&name.to_string_lossy()))
+                    .unwrap_or(false);
+            let Some(info) = wrapper
+                .then(|| candidate_from_process(pid, &comm, exe.as_deref(), cmdline.as_deref()))
+                .flatten()
+            else {
+                continue;
+            };
+            let start_time = read_start_time(proc_root, pid).unwrap_or(0);
+            candidates.push(Candidate {
+                pid,
+                start_time,
+                info,
+            });
             continue;
         }
         // The environment is the richest signal (Steam, Heroic). Some
@@ -291,7 +381,8 @@ pub fn scan(proc_root: &Path) -> Vec<Candidate> {
         let from_env = read_environ(proc_root, pid)
             .filter(|env| looks_like_game(env))
             .and_then(|env| candidate_from_env(pid, &env));
-        let Some(info) = from_env.or_else(|| candidate_from_process(pid, &comm, exe.as_deref()))
+        let Some(info) =
+            from_env.or_else(|| candidate_from_process(pid, &comm, exe.as_deref(), cmdline.as_deref()))
         else {
             continue;
         };
@@ -403,17 +494,42 @@ mod tests {
 
     #[test]
     fn recognises_fortnite_and_epic_builds_by_process_name() {
-        let fortnite = candidate_from_process(7, "FortniteClient-", None).expect("fortnite");
+        let fortnite = candidate_from_process(7, "FortniteClient-", None, None).expect("fortnite");
         assert_eq!(fortnite.id, "epic:fortnite");
         assert_eq!(fortnite.name, "Fortnite");
         assert_eq!(fortnite.source, GameSource::Epic);
 
         let exe = Path::new("/games/Epic Games/Alan Wake 2/AlanWake2-Shipping/AlanWake2-Shipping");
-        let epic = candidate_from_process(9, "AlanWake2-Shipp", Some(exe)).expect("epic build");
+        let epic = candidate_from_process(9, "AlanWake2-Shipp", Some(exe), None).expect("epic build");
         assert_eq!(epic.name, "Alanwake2");
         assert_eq!(epic.source, GameSource::Epic);
 
-        assert!(candidate_from_process(11, "bash", Some(Path::new("/usr/bin/bash"))).is_none());
+        assert!(candidate_from_process(11, "bash", Some(Path::new("/usr/bin/bash")), None).is_none());
+    }
+
+    #[test]
+    fn detects_epic_games_from_the_wrapper_command_line() {
+        // The real Epic launcher chain: a wrapper whose comm is a launcher
+        // name, carrying the game in its arguments.
+        let fortnite = candidate_from_process(
+            5,
+            "steam.exe",
+            Some(Path::new("/usr/lib/proton/steam.exe")),
+            Some("/mnt/games/Fortnite/FortniteGame/Binaries/Win64/FortniteBootstrapper.exe -epicapp=Fortnite -epicenv=Prod"),
+        )
+        .expect("fortnite from cmdline");
+        assert_eq!(fortnite.id, "epic:fortnite");
+        assert_eq!(fortnite.name, "Fortnite");
+
+        let other = candidate_from_process(
+            6,
+            "steam.exe",
+            None,
+            Some("wrapper -epicapp=rocket-league -epicenv=Prod"),
+        )
+        .expect("epic app from cmdline");
+        assert_eq!(other.id, "epic:rocket-league");
+        assert_eq!(other.name, "Rocket League");
     }
 
     #[test]
@@ -429,6 +545,14 @@ mod tests {
         ] {
             assert!(is_ignored_process(comm, None), "{comm} should be ignored");
         }
+    }
+
+    #[test]
+    #[ignore = "needs a game running on this computer"]
+    fn live_proc_scan_finds_the_running_game() {
+        let found = scan(Path::new("/proc"));
+        println!("{found:#?}");
+        assert!(!found.is_empty(), "no game detected in /proc");
     }
 
     #[test]
