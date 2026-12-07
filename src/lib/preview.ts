@@ -127,6 +127,7 @@ let settings: Settings = {
   launchAtLogin: false,
   notifyOnClip: true,
   clipSound: true,
+  customGames: [],
   shareBaseUrl: "https://clips.shmingus.net",
   softwareRendering: false,
   maxWidth: 2560,

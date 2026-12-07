@@ -2317,3 +2317,27 @@
   color: var(--text-faint);
   font-size: 12px;
 }
+
+.custom-games {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.custom-games__hint {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.custom-game {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.custom-game .input {
+  flex: 1;
+  min-width: 0;
+}

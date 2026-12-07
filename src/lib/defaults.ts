@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   launchAtLogin: false,
   notifyOnClip: true,
   clipSound: true,
+  customGames: [],
   shareBaseUrl: "https://clips.shmingus.net",
   softwareRendering: false,
   maxWidth: 1920,

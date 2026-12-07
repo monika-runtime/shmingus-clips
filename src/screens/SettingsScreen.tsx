@@ -9,6 +9,7 @@ import {
   LogIn,
   LogOut,
   Mic,
+  Plus,
   Monitor,
   RefreshCw,
   Share2,
@@ -22,7 +23,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { Alert } from "../components/ui/Alert";
 import { Badge, Chip } from "../components/ui/Badge";
-import { Button } from "../components/ui/Button";
+import { Button, IconButton } from "../components/ui/Button";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Field } from "../components/ui/Field";
 import { Hotkey } from "../components/ui/Hotkey";
@@ -821,6 +822,70 @@ export function SettingsScreen() {
                   checked={draft.autoDetectGames}
                   onChange={(next) => patch({ autoDetectGames: next })}
                 />
+                <div className="custom-games">
+                  <p className="custom-games__hint">
+                    Teach detection a process it does not know. Matching ignores
+                    case; a blank display name uses the process name.
+                  </p>
+                  {draft.customGames.map((game, index) => (
+                    <div className="custom-game" key={index}>
+                      <Input
+                        aria-label={`Process name ${index + 1}`}
+                        placeholder="Process name, e.g. mygame.exe"
+                        value={game.process}
+                        onChange={(event) => {
+                          const customGames = draft.customGames.map((entry, i) =>
+                            i === index
+                              ? { ...entry, process: event.target.value }
+                              : entry,
+                          );
+                          patch({ customGames });
+                        }}
+                      />
+                      <Input
+                        aria-label={`Display name ${index + 1}`}
+                        placeholder="Name on clips"
+                        value={game.name}
+                        onChange={(event) => {
+                          const customGames = draft.customGames.map((entry, i) =>
+                            i === index
+                              ? { ...entry, name: event.target.value }
+                              : entry,
+                          );
+                          patch({ customGames });
+                        }}
+                      />
+                      <IconButton
+                        label="Remove custom game"
+                        variant="danger"
+                        onClick={() =>
+                          patch({
+                            customGames: draft.customGames.filter(
+                              (_, i) => i !== index,
+                            ),
+                          })
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </IconButton>
+                    </div>
+                  ))}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<Plus size={15} />}
+                    onClick={() =>
+                      patch({
+                        customGames: [
+                          ...draft.customGames,
+                          { process: "", name: "" },
+                        ],
+                      })
+                    }
+                  >
+                    Add game
+                  </Button>
+                </div>
               </Panel>
             </>
           )}

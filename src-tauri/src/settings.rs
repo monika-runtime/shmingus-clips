@@ -72,6 +72,27 @@ impl Settings {
         if self.save_dir.trim().is_empty() {
             self.save_dir = crate::model::default_save_dir();
         }
+        let mut seen = std::collections::HashSet::new();
+        self.custom_games = self
+            .custom_games
+            .into_iter()
+            .filter_map(|game| {
+                let process = game.process.trim().chars().take(128).collect::<String>();
+                if process.is_empty() || !seen.insert(process.to_ascii_lowercase()) {
+                    return None;
+                }
+                let name = game.name.trim();
+                Some(crate::model::CustomGame {
+                    process,
+                    name: if name.is_empty() {
+                        game.process.trim().to_string()
+                    } else {
+                        name.chars().take(64).collect()
+                    },
+                })
+            })
+            .take(50)
+            .collect();
         self
     }
 }
@@ -178,6 +199,29 @@ pub fn ensure_dir(path: impl AsRef<Path>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_games_are_trimmed_deduped_and_named() {
+        let mut settings = Settings::default();
+        settings.custom_games = vec![
+            crate::model::CustomGame {
+                process: "  MyGame.exe ".into(),
+                name: "  ".into(),
+            },
+            crate::model::CustomGame {
+                process: "mygame.exe".into(),
+                name: "Duplicate".into(),
+            },
+            crate::model::CustomGame {
+                process: "  ".into(),
+                name: "No process".into(),
+            },
+        ];
+        let normalized = settings.normalized();
+        assert_eq!(normalized.custom_games.len(), 1);
+        assert_eq!(normalized.custom_games[0].process, "MyGame.exe");
+        assert_eq!(normalized.custom_games[0].name, "MyGame.exe");
+    }
 
     #[test]
     fn render_choice_prefers_flags_then_environment_then_settings() {
