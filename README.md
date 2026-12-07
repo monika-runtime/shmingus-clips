@@ -23,9 +23,10 @@ Tauri 2 + React frontend.
   Settings → App).
 - **Game detection and auto-capture** - recognises Steam games from `/proc`
   environment + appmanifest files across all Steam libraries, Heroic titles
-  from their launch environment, and Epic builds (Fortnite included) by
-  process name, which still works when a kernel anti-cheat hides the
-  environment. With auto-start on (default), Shmingus Clips asks for screen permission
+  from their launch environment, and Epic builds (Fortnite included) from the
+  process name or the launcher's command line, which still works when a kernel
+  anti-cheat hides the environment and Epic runs the game through a
+  launcher-named Proton wrapper. With auto-start on (default), Shmingus Clips asks for screen permission
   once at launch, starts the buffer when a game launches, saves the buffered
   moments when it exits (a crash looks the same as a quit to the detector),
   and stops. Manual Start/Stop still works and is never auto-stopped.
