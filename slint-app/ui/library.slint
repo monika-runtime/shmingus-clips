@@ -1,0 +1,507 @@
+// Library. Rust contract for the parity additions (all defaulted):
+//  - shared-count: count shown on the built-in "Shared" filter chip. Rust
+//    should not add its own "shared" chip to `filters`.
+//  - filter-clicked("shared"): the Shared chip was pressed; Rust must treat
+//    the "shared" key as "clips with a public share" in its filter matcher.
+//  - no-clips: true when the library holds no clips at all (as opposed to a
+//    search/filter with no matches), so the right empty state is shown.
+//  - clear-filters: the "Clear filters" button in the no-matches state; Rust
+//    should reset `query` and `active-filter` to all.
+// Shared badges on cards come from ClipCardData.shared and need no extra
+// property.
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import {
+    CardButton,
+    Chip,
+    ClipCard,
+    ClipCardData,
+    FilterChipData,
+    MenuItemData,
+    MenuSurface,
+    Tokens,
+} from "components.slint";
+
+export component Library inherits Rectangle {
+    in property <string> summary;
+    in property <[[ClipCardData]]> rows;
+    in property <string> query;
+    in property <string> sort-label;
+    in property <string> count-label;
+    in property <[FilterChipData]> filters;
+    in property <string> active-filter;
+    /// Count shown on the built-in Shared chip ("" hides the count).
+    in property <string> shared-count: "";
+    /// True when the library has no clips at all, so "No clips yet" is shown
+    /// instead of "No clips match".
+    in property <bool> no-clips: false;
+    /// A short note about the last action, e.g. where an export went.
+    in property <string> status;
+    /// Favourite state per card, parallel to `rows`. Empty means "unknown", and
+    /// the cards then simply show no badge.
+    in property <[[bool]]> favorite-marks;
+    /// Delete in a card menu asks once before it removes the file.
+    in-out property <int> delete-armed: -1;
+    /// Whether the replay buffer is running, for the page background menu.
+    in property <bool> buffering: false;
+    // The open context menu: which card (if any) and where the pointer was.
+    in-out property <int> menu-index: -1;
+    in-out property <string> menu-id: "";
+    in-out property <bool> menu-favorite: false;
+    in-out property <bool> menu-shared: false;
+    in-out property <length> menu-x: 0px;
+    in-out property <length> menu-y: 0px;
+    // Filled when a menu opens; bound by the popup's content.
+    in-out property <[MenuItemData]> clip-menu-items: [];
+    in-out property <[MenuItemData]> page-menu-items: [];
+    callback search(string);
+    callback sort-clicked;
+    callback filter-clicked(string);
+    /// Clear the search and return to the All filter.
+    callback clear-filters;
+    callback open-folder;
+    /// An entry of the page background menu was chosen.
+    callback page-menu(string);
+    /// A card or its thumbnail was clicked. The number is the card's position in
+    /// the rows, counted left to right and top to bottom.
+    callback clip-opened(int);
+    /// A card menu entry was chosen: "favorite", "rename", "reveal", "export",
+    /// "share", "refresh-thumbnail" or "delete".
+    callback clip-action(int, string);
+    /// Upload a clip to the share server, through the app-wide share path.
+    callback share-clip(string);
+
+    public pure function is-favorite(row: int, column: int) -> bool {
+        if row < root.favorite-marks.length {
+            if column < root.favorite-marks[row].length {
+                return root.favorite-marks[row][column];
+            }
+        }
+        return false;
+    }
+
+    public pure function card-at(row: int, column: int) -> int {
+        return row * 4 + column;
+    }
+
+    /// Open the menu for the card at `index` at the pointer.
+    public function open-clip-menu(
+        index: int,
+        id: string,
+        favorite: bool,
+        shared: bool,
+        x: length,
+        y: length,
+    ) {
+        root.menu-index = index;
+        root.menu-id = id;
+        root.menu-favorite = favorite;
+        root.menu-shared = shared;
+        root.menu-x = x;
+        root.menu-y = y;
+        root.clip-menu-items = [
+            { label: "Open", action: "open", danger: false, divider: false },
+            {
+                label: root.menu-favorite ? "Remove from favorites" : "Add to favorites",
+                action: "favorite",
+                danger: false,
+                divider: true,
+            },
+            { label: "Rename…", action: "rename", danger: false, divider: false },
+            { label: "Reveal file", action: "reveal", danger: false, divider: false },
+            { label: "Export…", action: "export", danger: false, divider: false },
+            {
+                label: root.menu-shared ? "Manage share…" : "Share…",
+                action: root.menu-shared ? "manage-share" : "share",
+                danger: false,
+                divider: true,
+            },
+            {
+                label: root.delete-armed == index ? "Confirm delete" : "Delete…",
+                action: "delete",
+                danger: true,
+                divider: false,
+            },
+        ];
+        clip-popup.show();
+    }
+
+    /// Open the menu for the empty page background at the pointer.
+    public function open-page-menu(x: length, y: length) {
+        root.menu-x = x;
+        root.menu-y = y;
+        root.page-menu-items = [
+            {
+                label: root.buffering ? "Stop replay buffer" : "Start replay buffer",
+                action: "toggle-buffer",
+                danger: false,
+                divider: false,
+            },
+            { label: "Save clip", action: "save-clip", danger: false, divider: false },
+            { label: "Settings", action: "settings", danger: false, divider: true },
+            { label: "Open clips folder", action: "open-folder", danger: false, divider: false },
+        ];
+        page-popup.show();
+    }
+
+    /// Run the card menu entry that was chosen.
+    public function handle-clip-menu(action: string) {
+        if (action == "open") {
+            root.delete-armed = -1;
+            root.clip-opened(root.menu-index);
+        } else if (action == "share" || action == "manage-share") {
+            // Both upload a not-yet-shared clip and re-show the link of one
+            // that already is; the app-wide share path does the work.
+            root.delete-armed = -1;
+            root.share-clip(root.menu-id);
+        } else if (action == "delete") {
+            if (root.delete-armed == root.menu-index) {
+                root.delete-armed = -1;
+                root.clip-action(root.menu-index, "delete");
+            } else {
+                // The next time this card's menu opens it says
+                // "Confirm delete".
+                root.delete-armed = root.menu-index;
+            }
+        } else {
+            root.delete-armed = -1;
+            root.clip-action(root.menu-index, action);
+        }
+    }
+
+    // A right-click anywhere the page itself is showing (not on a control)
+    // opens the page menu. It sits below the scroll view so cards and buttons
+    // keep their own clicks.
+    page-touch := TouchArea {
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                root.open-page-menu(
+                    self.absolute-position.x - root.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y - root.absolute-position.y + self.mouse-y,
+                );
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+    VerticalLayout {
+        padding-top: 34px;
+        padding-bottom: 24px;
+        padding-left: 44px;
+        padding-right: 44px;
+        spacing: 20px;
+        alignment: start;
+
+        HorizontalLayout {
+            height: 86px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: end;
+                spacing: 0px;
+                Text {
+                    visible: false;
+                    text: "Library";
+                }
+                Text {
+                    text: "Your clips";
+                    font-size: 28px;
+                    font-weight: 650;
+                    letter-spacing: -0.8px;
+                    height: 34px;
+                    vertical-alignment: bottom;
+                }
+                Text {
+                    text: root.summary;
+                    color: Tokens.muted;
+                    font-size: 13px;
+                    height: 19px;
+                    vertical-alignment: top;
+                }
+            }
+            VerticalLayout {
+                alignment: end;
+                CardButton {
+                    label: "Open folder";
+                    icon-text: "M4 6h6l2 2h8v11H4Z";
+                    clicked => {
+                        root.open-folder();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            height: 36px;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 12px;
+                background: Tokens.surface;
+                border-width: 1px;
+                border-color: Tokens.border;
+                LineEdit {
+                    width: 100%;
+                    height: 100%;
+                    text: root.query;
+                    placeholder-text: "Search clips and games…";
+                    font-size: 13px;
+                    edited(text) => {
+                        root.search(text);
+                    }
+                }
+            }
+            Rectangle {
+                width: 128px;
+                border-radius: 12px;
+                background: sort-touch.has-hover ? Tokens.surface-3 : Tokens.surface-2;
+                border-width: 1px;
+                border-color: sort-touch.has-hover ? Tokens.border-strong : Tokens.border;
+                animate background { duration: 120ms; easing: ease-in-out; }
+                Text {
+                    text: root.sort-label;
+                    font-size: 12.5px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                sort-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.sort-clicked();
+                    }
+                }
+            }
+            Text {
+                text: root.count-label;
+                color: Tokens.faint;
+                font-size: 11.5px;
+                vertical-alignment: center;
+                width: 74px;
+                horizontal-alignment: right;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            height: 30px;
+            for chip in root.filters : Chip {
+                label: chip.label;
+                count: chip.count;
+                active: chip.key == root.active-filter;
+                clicked => {
+                    root.filter-clicked(chip.key);
+                }
+            }
+            Chip {
+                label: "Shared";
+                count: root.shared-count;
+                active: root.active-filter == "shared";
+                clicked => {
+                    root.filter-clicked("shared");
+                }
+            }
+        }
+
+        Text {
+            visible: root.status != "";
+            text: root.status;
+            color: Tokens.muted;
+            font-size: 12px;
+            height: 17px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            spacing: 20px;
+            for row[ri] in root.rows : HorizontalLayout {
+                spacing: 18px;
+                for item[ci] in row : Rectangle {
+                    width: (root.width - 142px) / 4;
+                    height: card.preferred-height;
+
+                    card := ClipCard {
+                        width: parent.width;
+                        data: item;
+                        thumb-height: (root.width - 142px) * 9.0 / 64.0;
+                    }
+
+                    // The card's own hover ring: the click target below sits on
+                    // top of the thumbnail, so the card cannot show it itself.
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: card.thumb-height;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: card-touch.has-hover ? Tokens.border-strong : transparent;
+                        animate border-color { duration: 120ms; easing: ease-in-out; }
+                    }
+
+                    if root.is-favorite(ri, ci) : Rectangle {
+                        x: parent.width - 28px;
+                        y: 8px;
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 6px;
+                        background: rgba(11, 13, 16, 0.72);
+                        Path {
+                            x: 3px;
+                            y: 3px;
+                            width: 14px;
+                            height: 14px;
+                            viewbox-width: 24.0;
+                            viewbox-height: 24.0;
+                            commands: "M12 20s-7-4.35-7-9.2A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.8C19 15.65 12 20 12 20Z";
+                            fill: Tokens.accent;
+                        }
+                    }
+
+                    card-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                root.open-clip-menu(
+                                    root.card-at(ri, ci),
+                                    item.id,
+                                    item.favorite,
+                                    item.shared,
+                                    self.absolute-position.x - root.absolute-position.x + self.mouse-x,
+                                    self.absolute-position.y - root.absolute-position.y + self.mouse-y,
+                                );
+                                return EventResult.accept;
+                            }
+                            return EventResult.reject;
+                        }
+                        clicked => {
+                            root.delete-armed = -1;
+                            root.clip-opened(root.card-at(ri, ci));
+                        }
+                    }
+                }
+            }
+            // No clips at all: explain how a clip gets here.
+            if root.rows.length == 0 && root.no-clips : Rectangle {
+                height: 168px;
+                border-radius: 16px;
+                background: Tokens.surface;
+                border-width: 1px;
+                border-color: Tokens.border-strong;
+                VerticalLayout {
+                    padding-top: 24px;
+                    padding-bottom: 24px;
+                    padding-left: 140px;
+                    padding-right: 140px;
+                    spacing: 6px;
+                    alignment: center;
+                    Text {
+                        text: root.buffering ? "The replay buffer is running" : "No clips yet";
+                        color: Tokens.text;
+                        font-size: 15px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.buffering
+                            ? "Save the last few seconds from the dashboard or with your hotkey and the clip lands in this library."
+                            : "Start the replay buffer, then hit Save clip after a play you want to keep. The last few seconds become an MP4 here.";
+                        color: Tokens.muted;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        CardButton {
+                            label: "Open folder";
+                            icon-text: "M4 6h6l2 2h8v11H4Z";
+                            clicked => { root.open-folder(); }
+                        }
+                    }
+                }
+            }
+            // Clips exist but the search/filter hides them all.
+            if root.rows.length == 0 && !root.no-clips : Rectangle {
+                height: 148px;
+                border-radius: 16px;
+                background: Tokens.surface;
+                border-width: 1px;
+                border-color: Tokens.border-strong;
+                VerticalLayout {
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+                    padding-left: 140px;
+                    padding-right: 140px;
+                    spacing: 6px;
+                    alignment: center;
+                    Text {
+                        text: root.active-filter == "shared" && root.query == ""
+                            ? "No shared clips yet"
+                            : "No clips match";
+                        color: Tokens.text;
+                        font-size: 15px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.active-filter == "shared" && root.query == ""
+                            ? "Share a clip from its card menu and it will show up here."
+                            : "Try a different search or clear the active filter.";
+                        color: Tokens.muted;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        CardButton {
+                            label: "Clear filters";
+                            clicked => { root.clear-filters(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    clip-popup := PopupWindow {
+        x: max(8px, min(root.menu-x, root.width - 240px));
+        y: max(8px, min(root.menu-y, root.height - (root.clip-menu-items.length * 34px + 20px)));
+        width: 232px;
+        height: root.clip-menu-items.length * 34px + 12px;
+        close-policy: close-on-click-outside;
+
+        MenuSurface {
+            width: 100%;
+            height: 100%;
+            items: root.clip-menu-items;
+            chosen(action) => {
+                clip-popup.close();
+                root.handle-clip-menu(action);
+            }
+        }
+    }
+
+    page-popup := PopupWindow {
+        x: max(8px, min(root.menu-x, root.width - 240px));
+        y: max(8px, min(root.menu-y, root.height - (root.page-menu-items.length * 34px + 20px)));
+        width: 232px;
+        height: root.page-menu-items.length * 34px + 12px;
+        close-policy: close-on-click-outside;
+
+        MenuSurface {
+            width: 100%;
+            height: 100%;
+            items: root.page-menu-items;
+            chosen(action) => {
+                page-popup.close();
+                root.page-menu(action);
+            }
+        }
+    }
+}

@@ -1,0 +1,1040 @@
+// Preferences. Rust contract for the parity additions (all defaulted, so the
+// screen runs before main.rs binds them):
+//  - bitrate-mbps (float, Mbps) + bitrate-changed(float): capture quality.
+//  - desktop-volume (float 0..2) + desktop-volume-changed(float).
+//  - mic-volume (float 0..2) + mic-volume-changed(float).
+//  - mic-devices ([string]), mic-device-index (int) + mic-device-selected(int):
+//    microphone picker; Rust supplies the labels and the selected index.
+//  - mic-rms-db / mic-peak-db (float dBFS) + mic-level-live (bool): the input
+//    level meter. Rust streams levels from the capture engine; while
+//    mic-level-live is false the meter reads "measuring…".
+//  - mic-auto-gain (bool) + mic-auto-gain-changed(bool): the experimental
+//    makeup gain switch.
+//  - start-buffer-on-launch (bool) + start-buffer-on-launch-changed(bool).
+//  - custom-games ([CustomGameEntry]) + custom-game-process-edited(int,string),
+//    custom-game-name-edited(int,string), custom-game-added and
+//    custom-game-removed(int): the detection list Rust owns.
+//  - save-hotkey-keys / toggle-hotkey-keys / mic-hotkey-keys ([string]): the
+//    live accelerator of each hotkey, so the panel follows a rebind.
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import {
+    CardButton,
+    Chip,
+    CustomGameEntry,
+    Dropdown,
+    Field,
+    HotkeyKeys,
+    PageHead,
+    Panel,
+    Slider,
+    ThemeCard,
+    Toggle,
+    Tokens,
+} from "components.slint";
+import { DiagnosticsPanel, DiagnosticRow } from "settings-diagnostics.slint";
+import { ShareItem, SharingPanel } from "settings-sharing.slint";
+
+component SettingsNavItem inherits Rectangle {
+    in property <string> icon-text;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 36px;
+    border-radius: 8px;
+    background: active ? Tokens.surface-2 : (settings-touch.has-hover ? Tokens.surface : transparent);
+    animate background { duration: 120ms; easing: ease-in-out; }
+    border-width: 1px;
+    border-color: active ? Tokens.border : transparent;
+
+    Rectangle {
+        visible: root.active;
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: 100%;
+        border-radius: 1px;
+        background: Tokens.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                Path {
+                    viewbox-width: 24.0;
+                    viewbox-height: 24.0;
+                    commands: root.icon-text;
+                    fill: transparent;
+                    stroke: active ? Tokens.accent : Tokens.muted;
+                    stroke-width: 1.6px;
+                    x: 1px;
+                    y: 1px;
+                    width: 16px;
+                    height: 16px;
+                }
+            }
+        }
+        Text {
+            text: root.label;
+            color: active ? Tokens.text : Tokens.muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    settings-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component SegmentedPair inherits HorizontalLayout {
+    in property <string> first;
+    in property <string> second;
+    in property <string> third;
+    in property <string> fourth;
+    in property <string> fifth;
+    in property <int> active;
+    in property <int> default-index: -1;
+    callback selected(int);
+    spacing: 6px;
+    height: 30px;
+    if root.first != "" : Chip {
+        label: root.first;
+        count: root.default-index == 0 ? "default" : "";
+        strong: true;
+        active: root.active == 0;
+        clicked => {
+            root.selected(0);
+        }
+    }
+    if root.second != "" : Chip {
+        label: root.second;
+        count: root.default-index == 1 ? "default" : "";
+        strong: true;
+        active: root.active == 1;
+        clicked => {
+            root.selected(1);
+        }
+    }
+    if root.third != "" : Chip {
+        label: root.third;
+        count: root.default-index == 2 ? "default" : "";
+        strong: true;
+        active: root.active == 2;
+        clicked => {
+            root.selected(2);
+        }
+    }
+    if root.fourth != "" : Chip {
+        label: root.fourth;
+        count: root.default-index == 3 ? "default" : "";
+        strong: true;
+        active: root.active == 3;
+        clicked => {
+            root.selected(3);
+        }
+    }
+    if root.fifth != "" : Chip {
+        label: root.fifth;
+        count: root.default-index == 4 ? "default" : "";
+        strong: true;
+        active: root.active == 4;
+        clicked => {
+            root.selected(4);
+        }
+    }
+}
+
+export component SettingsScreen inherits Rectangle {
+    in property <int> section;
+    in property <string> version;
+    in property <[DiagnosticRow]> diagnostic-checks;
+    in property <string> diagnostics-status;
+    in property <bool> diagnostics-failed;
+    in property <string> update-status;
+    in property <bool> update-failed;
+    in property <bool> update-checked;
+    in property <bool> update-available;
+    in property <bool> update-busy;
+    in property <string> monitor;
+    in property <string> buffer-label;
+    in property <string> save-dir;
+    /// What the editable folder field shows; kept in step with `save-dir`
+    /// while it is not being edited.
+    in-out property <string> save-dir-text: "";
+    in-out property <string> share-url;
+    in property <string> account-name;
+    in property <bool> signed-in;
+    in property <bool> busy;
+    in property <string> message;
+    in property <[ShareItem]> shares;
+    in property <string> encoder;
+    in property <string> mic;
+    in property <string> resolution;
+    in property <string> hotkey;
+    in property <string> toggle-hotkey;
+    in property <string> mic-hotkey;
+
+    in property <int> buffer-preset: 1;
+    in property <bool> buffer-custom-open: false;
+    in-out property <string> buffer-custom-text: "";
+    in property <int> fps-preset: 1;
+    in property <int> max-width-preset: 2;
+    in property <int> encoder-preset: 0;
+
+    in-out property <bool> auto-detect: true;
+    in-out property <bool> start-on-game: true;
+    in-out property <bool> save-on-exit: true;
+    in-out property <bool> record-mic: true;
+    in-out property <bool> record-desktop: true;
+    in-out property <bool> tray: true;
+    in-out property <bool> launch-at-login: false;
+    in-out property <bool> notifications: true;
+    in-out property <bool> clip-sound: true;
+    in-out property <bool> software-rendering: false;
+
+    // --- Parity additions (see the contract comment at the top) ---
+    in property <float> bitrate-mbps: 20.0;
+    in property <float> desktop-volume: 1.0;
+    in property <float> mic-volume: 1.0;
+    in property <[string]> mic-devices: [];
+    in property <int> mic-device-index: 0;
+    in property <float> mic-rms-db: -60.0;
+    in property <float> mic-peak-db: -60.0;
+    in property <bool> mic-level-live: false;
+    in-out property <bool> mic-auto-gain: false;
+    in-out property <bool> start-buffer-on-launch: false;
+    in property <[CustomGameEntry]> custom-games: [];
+    in property <[string]> save-hotkey-keys: ["Alt", "C"];
+    in property <[string]> toggle-hotkey-keys: ["Ctrl", "Alt", "B"];
+    in property <[string]> mic-hotkey-keys: ["Ctrl", "Alt", "M"];
+
+    /// Fill of the microphone meter: -60 dBFS maps to empty, 0 dBFS to full.
+    property <float> mic-fill: clamp((root.mic-peak-db + 60.0) / 60.0, 0.0, 1.0);
+
+    /// Label of the selected microphone, falling back to the system default.
+    pure function mic-device-label() -> string {
+        if (root.mic-devices.length > 0
+            && root.mic-device-index >= 0
+            && root.mic-device-index < root.mic-devices.length) {
+            return root.mic-devices[root.mic-device-index];
+        }
+        return "System default";
+    }
+
+    callback go(int);
+    callback choose-screen;
+    callback change-hotkey(int);
+    callback buffer-preset-selected(int);
+    callback buffer-custom-edited(string);
+    callback fps-selected(int);
+    callback max-width-selected(int);
+    callback encoder-selected(int);
+    callback choose-folder;
+    callback save-dir-changed(string);
+    callback share-url-changed(string);
+    callback theme-changed(int);
+    callback sign-in;
+    callback sign-out;
+    callback refresh-shares;
+    callback remove-share(string);
+    callback check-updates;
+    callback install-update;
+    callback copy-report;
+    callback auto-detect-changed(bool);
+    callback start-on-game-changed(bool);
+    callback save-on-exit-changed(bool);
+    callback record-mic-changed(bool);
+    callback record-desktop-changed(bool);
+    callback tray-changed(bool);
+    callback launch-at-login-changed(bool);
+    callback notifications-changed(bool);
+    callback clip-sound-changed(bool);
+    callback software-rendering-changed(bool);
+    callback reset-settings;
+    callback bitrate-changed(float);
+    callback desktop-volume-changed(float);
+    callback mic-volume-changed(float);
+    callback mic-device-selected(int);
+    callback mic-auto-gain-changed(bool);
+    callback start-buffer-on-launch-changed(bool);
+    callback custom-game-process-edited(int, string);
+    callback custom-game-name-edited(int, string);
+    callback custom-game-added;
+    callback custom-game-removed(int);
+
+    init => {
+        root.save-dir-text = root.save-dir;
+    }
+    changed save-dir => {
+        root.save-dir-text = root.save-dir;
+    }
+
+    // Saving the folder on every keystroke would create half-typed
+    // directories, so a short pause (or Enter) commits what was typed.
+    save-timer := Timer {
+        interval: 700ms;
+        running: false;
+        triggered => {
+            if (root.save-dir-text != root.save-dir) {
+                root.save-dir-changed(root.save-dir-text);
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-top: 34px;
+        padding-bottom: 24px;
+        padding-left: 44px;
+        padding-right: 44px;
+        spacing: 20px;
+        alignment: start;
+
+        PageHead {
+            eyebrow: "";
+            title: "Preferences";
+            description: "Choose what Shmingus Clips records, where clips go, and how it behaves. Changes take effect right away.";
+            show-status: false;
+            status: "";
+            live: false;
+        }
+
+        HorizontalLayout {
+            height: 30px;
+            Rectangle { horizontal-stretch: 1; }
+            CardButton {
+                label: "Reset to defaults";
+                height: 30px;
+                clicked => { root.reset-settings(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 20px;
+
+            VerticalLayout {
+                width: 196px;
+                spacing: 2px;
+                alignment: start;
+                SettingsNavItem {
+                    icon-text: "M3 5h18v11H3Z M8 20h8";
+                    label: "Capture";
+                    active: root.section == 0;
+                    clicked => { root.go(0); }
+                }
+                SettingsNavItem {
+                    icon-text: "M4 9h4l5-4v14l-5-4H4Z M16 9v6 M19 7v10";
+                    label: "Audio";
+                    active: root.section == 1;
+                    clicked => { root.go(1); }
+                }
+                SettingsNavItem {
+                    icon-text: "M3 7h18v10H3Z M7 11h2 M11 11h2 M15 11h2 M7 14h10";
+                    label: "Hotkeys";
+                    active: root.section == 2;
+                    clicked => { root.go(2); }
+                }
+                SettingsNavItem {
+                    icon-text: "M4 6h6l2 2h8v11H4Z";
+                    label: "Storage";
+                    active: root.section == 3;
+                    clicked => { root.go(3); }
+                }
+                SettingsNavItem {
+                    icon-text: "M4 12v7h16v-7 M12 3v12 M8 7l4-4 4 4";
+                    label: "Sharing";
+                    active: root.section == 4;
+                    clicked => { root.go(4); }
+                }
+                SettingsNavItem {
+                    icon-text: "M4 7h10 M18 7h2 M4 17h2 M10 17h10 M16 4v6 M8 14v6";
+                    label: "App";
+                    active: root.section == 5;
+                    clicked => { root.go(5); }
+                }
+                SettingsNavItem {
+                    icon-text: "M12 4v10 M8 10l4 4 4-4 M4 18h16";
+                    label: "Updates";
+                    active: root.section == 6;
+                    clicked => { root.go(6); }
+                }
+                SettingsNavItem {
+                    icon-text: "M3 12h4l2-5 3 10 2-5h7";
+                    label: "Diagnostics";
+                    active: root.section == 7;
+                    clicked => { root.go(7); }
+                }
+            }
+
+            content-scroll := ScrollView {
+                width: 856px;
+                height: root.height - 168px;
+                VerticalLayout {
+                    width: 856px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    if root.section == 0 : Panel {
+                        horizontal-stretch: 1;
+                        title: "What gets recorded";
+                        description: "The screen Shmingus Clips watches, and how much it keeps ready.";
+                        Field {
+                            label: "Screen to record";
+                            hint: "Your system asks which screen to share and remembers the choice next time.";
+                            HorizontalLayout {
+                                spacing: 12px;
+                                height: 36px;
+                                Text {
+                                    text: root.monitor;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                CardButton {
+                                    label: "Choose screen";
+                                    icon-text: "M3 5h18v11H3Z M8 20h8";
+                                    height: 32px;
+                                    clicked => { root.choose-screen(); }
+                                }
+                            }
+                        }
+                        Field {
+                            label: "How far back to keep";
+                            hint: "The last moments stay in memory, so you can save them after something happens.";
+                            SegmentedPair {
+                                first: "15s";
+                                second: "30s";
+                                third: "60s";
+                                fourth: "120s";
+                                fifth: "Custom";
+                                active: root.buffer-preset;
+                                selected(index) => { root.buffer-preset-selected(index); }
+                            }
+                            if root.buffer-custom-open || root.buffer-preset == 4 : HorizontalLayout {
+                                spacing: 8px;
+                                height: 34px;
+                                Rectangle {
+                                    width: 96px;
+                                    border-radius: 10px;
+                                    background: Tokens.bg-soft;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    LineEdit {
+                                        width: 100%;
+                                        height: 100%;
+                                        text <=> root.buffer-custom-text;
+                                        placeholder-text: "30";
+                                        font-size: 13px;
+                                        edited(text) => {
+                                            root.buffer-custom-edited(text);
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "seconds (5 to 300)";
+                                    color: Tokens.muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Field {
+                            label: "Frame rate";
+                            hint: "At 20 Mbps, 30 seconds is about 75 MB. Higher frame rates cost more CPU.";
+                            SegmentedPair {
+                                first: "30";
+                                second: "60";
+                                third: "120";
+                                active: root.fps-preset;
+                                selected(index) => { root.fps-selected(index); }
+                            }
+                        }
+                        Slider {
+                            label: "Quality (bitrate)";
+                            hint: "Higher is sharper and makes bigger files.";
+                            min: 5.0;
+                            max: 60.0;
+                            step: 1.0;
+                            value: root.bitrate-mbps;
+                            value-label: "\{round(root.bitrate-mbps)} Mbps";
+                            changed(value) => { root.bitrate-changed(value); }
+                        }
+                    }
+
+                    if root.section == 0 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Game awareness";
+                        description: "Start and stop capture around the games you play.";
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "Detect games automatically";
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Recognises Steam, Heroic, Epic and any process names you add.";
+                                    color: Tokens.muted;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Toggle {
+                                on: root.auto-detect;
+                                clicked => { root.auto-detect-changed(!root.auto-detect); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            opacity: root.auto-detect ? 1.0 : 0.5;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "Start the buffer when a game launches";
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Capture begins as soon as the game window appears.";
+                                    color: Tokens.muted;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Toggle {
+                                enabled: root.auto-detect;
+                                on: root.auto-detect && root.start-on-game;
+                                clicked => { root.start-on-game-changed(!root.start-on-game); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            opacity: root.auto-detect ? 1.0 : 0.5;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "Save a clip when a game exits";
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Writes one clip automatically when the game quits or crashes.";
+                                    color: Tokens.muted;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Toggle {
+                                enabled: root.auto-detect;
+                                on: root.auto-detect && root.save-on-exit;
+                                clicked => { root.save-on-exit-changed(!root.save-on-exit); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.border; }
+                        VerticalLayout {
+                            spacing: 8px;
+                            opacity: root.auto-detect ? 1.0 : 0.5;
+                            Text {
+                                text: "Custom games";
+                                color: Tokens.text;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: "Teach detection a process it does not know. Matching ignores case; a blank display name uses the process name.";
+                                color: Tokens.muted;
+                                font-size: 11.5px;
+                                wrap: word-wrap;
+                            }
+                            if root.custom-games.length == 0 : Text {
+                                text: "No custom games yet.";
+                                color: Tokens.faint;
+                                font-size: 11.5px;
+                            }
+                            for game[i] in root.custom-games : HorizontalLayout {
+                                spacing: 8px;
+                                height: 34px;
+                                Rectangle {
+                                    width: 220px;
+                                    border-radius: 10px;
+                                    background: Tokens.bg-soft;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    LineEdit {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: game.process;
+                                        placeholder-text: "Process name, e.g. mygame.exe";
+                                        font-size: 12.5px;
+                                        edited(text) => {
+                                            root.custom-game-process-edited(i, text);
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 10px;
+                                    background: Tokens.bg-soft;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    LineEdit {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: game.name;
+                                        placeholder-text: "Name on clips";
+                                        font-size: 12.5px;
+                                        edited(text) => {
+                                            root.custom-game-name-edited(i, text);
+                                        }
+                                    }
+                                }
+                                CardButton {
+                                    label: "Remove";
+                                    height: 32px;
+                                    clicked => { root.custom-game-removed(i); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 32px;
+                                CardButton {
+                                    label: "Add game";
+                                    icon-text: "M12 5v14 M5 12h14";
+                                    height: 32px;
+                                    clicked => { root.custom-game-added(); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.section == 1 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Track mix";
+                        description: "Desktop sound and microphone are captured as separate tracks.";
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: "Desktop audio";
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Toggle {
+                                on: root.record-desktop;
+                                clicked => { root.record-desktop-changed(!root.record-desktop); }
+                            }
+                        }
+                        Slider {
+                            label: "Desktop volume";
+                            min: 0.0;
+                            max: 2.0;
+                            step: 0.05;
+                            value: root.desktop-volume;
+                            value-label: "\{round(root.desktop-volume * 100.0)}%";
+                            enabled: root.record-desktop;
+                            changed(value) => { root.desktop-volume-changed(value); }
+                        }
+
+                        Rectangle { height: 1px; background: Tokens.border; }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: "Microphone";
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Toggle {
+                                on: root.record-mic;
+                                clicked => { root.record-mic-changed(!root.record-mic); }
+                            }
+                        }
+                        Field {
+                            label: "Microphone device";
+                            hint: "Leave it on system default unless you use a separate microphone.";
+                            Dropdown {
+                                value: root.mic-device-label();
+                                label: "System default";
+                                options: root.mic-devices;
+                                selected-index: root.mic-device-index;
+                                enabled: root.mic-devices.length > 0;
+                                selected(index) => { root.mic-device-selected(index); }
+                            }
+                        }
+                        Slider {
+                            label: "Microphone volume";
+                            min: 0.0;
+                            max: 2.0;
+                            step: 0.05;
+                            value: root.mic-volume;
+                            value-label: "\{round(root.mic-volume * 100.0)}%";
+                            enabled: root.record-mic;
+                            changed(value) => { root.mic-volume-changed(value); }
+                        }
+
+                        if root.record-mic : VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                height: 18px;
+                                Text {
+                                    text: "Input level";
+                                    color: Tokens.text;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: !root.mic-level-live
+                                        ? "measuring…"
+                                        : (root.mic-peak-db <= -59.0
+                                            ? "no signal"
+                                            : "\{round(root.mic-peak-db)} dB peak · \{round(root.mic-rms-db)} dB RMS");
+                                    color: root.mic-peak-db > -6.0 ? Tokens.warn : Tokens.muted;
+                                    font-size: 11px;
+                                    font-family: "monospace";
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                height: 10px;
+                                border-radius: 5px;
+                                background: Tokens.surface-3;
+                                clip: true;
+                                Rectangle {
+                                    width: parent.width * root.mic-fill;
+                                    height: 100%;
+                                    border-radius: 5px;
+                                    background: root.mic-peak-db > -6.0
+                                        ? Tokens.warn
+                                        : (root.mic-peak-db < -40.0 ? Tokens.faint : Tokens.accent);
+                                }
+                            }
+                            Text {
+                                text: !root.mic-level-live
+                                    ? "Measuring the microphone…"
+                                    : (root.mic-peak-db <= -59.0
+                                        ? "No microphone signal. Check the system input volume and the device above."
+                                        : (root.mic-peak-db < -40.0
+                                            ? "Very quiet. Raise the system input volume, or the microphone volume above."
+                                            : "Speak normally; the bar should reach the middle."));
+                                color: Tokens.faint;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            opacity: root.record-mic ? 1.0 : 0.5;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "Even out the microphone level (experimental)";
+                                    color: Tokens.text;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "At save time, lift a quiet microphone toward the game audio in the mixed track. The separate microphone track stays untouched.";
+                                    color: Tokens.muted;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Toggle {
+                                enabled: root.record-mic;
+                                on: root.mic-auto-gain;
+                                clicked => { root.mic-auto-gain-changed(!root.mic-auto-gain); }
+                            }
+                        }
+                    }
+
+                    if root.section == 2 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Global shortcuts";
+                        description: "These work while a game has focus. Your desktop asks once for permission.";
+                        Field {
+                            label: "Save a clip";
+                            hint: "Keeps the last moments and drops a new clip in your library.";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                height: 36px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    HotkeyKeys { keys: root.save-hotkey-keys; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                CardButton {
+                                    label: "Change";
+                                    clicked => { root.change-hotkey(0); }
+                                }
+                            }
+                        }
+                        Field {
+                            label: "Start or stop the buffer";
+                            hint: "Toggles capture without leaving the game.";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                height: 36px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    HotkeyKeys { keys: root.toggle-hotkey-keys; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                CardButton {
+                                    label: "Change";
+                                    clicked => { root.change-hotkey(1); }
+                                }
+                            }
+                        }
+                        Field {
+                            label: "Mute the microphone";
+                            hint: "Mutes only the recorded microphone, not the game.";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                height: 36px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    HotkeyKeys { keys: root.mic-hotkey-keys; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                CardButton {
+                                    label: "Change";
+                                    clicked => { root.change-hotkey(2); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.section == 3 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Where clips go";
+                        description: "Every save lands here, grouped by game.";
+                        Field {
+                            label: "Clips folder";
+                            hint: "Pick any folder on a disk with room to spare.";
+                            HorizontalLayout {
+                                spacing: 12px;
+                                height: 36px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 10px;
+                                    background: Tokens.bg-soft;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    LineEdit {
+                                        width: 100%;
+                                        height: 100%;
+                                        text <=> root.save-dir-text;
+                                        placeholder-text: "/home/you/Videos/Shmingus Clips";
+                                        font-size: 13px;
+                                        edited(text) => {
+                                            root.save-dir-text = text;
+                                            save-timer.restart();
+                                        }
+                                        accepted(text) => {
+                                            save-timer.stop();
+                                            root.save-dir-changed(text);
+                                        }
+                                    }
+                                }
+                                CardButton {
+                                    label: "Choose folder";
+                                    icon-text: "M4 6h6l2 2h8v11H4Z";
+                                    height: 32px;
+                                    clicked => { root.choose-folder(); }
+                                }
+                            }
+                        }
+                        Field {
+                            label: "Maximum width";
+                            hint: "Downscales wide captures to keep files small. Full resolution keeps every pixel.";
+                            SegmentedPair {
+                                first: "Full";
+                                second: "1280";
+                                third: "1920";
+                                fourth: "2560";
+                                fifth: "3840";
+                                active: root.max-width-preset;
+                                selected(index) => { root.max-width-selected(index); }
+                            }
+                        }
+                        Field {
+                            label: "Encoding";
+                            hint: "Auto uses NVIDIA hardware when it is available and falls back to x264.";
+                            SegmentedPair {
+                                first: "Auto";
+                                second: "NVENC";
+                                third: "x264";
+                                active: root.encoder-preset;
+                                selected(index) => { root.encoder-selected(index); }
+                            }
+                        }
+                    }
+
+                    if root.section == 4 : SharingPanel {
+                        horizontal-stretch: 1;
+                        share-url: root.share-url;
+                        account-name: root.account-name;
+                        signed-in: root.signed-in;
+                        busy: root.busy;
+                        message: root.message;
+                        shares: root.shares;
+                        share-url-changed(url) => {
+                            root.share-url = url;
+                            root.share-url-changed(url);
+                        }
+                        sign-in => { root.sign-in(); }
+                        sign-out => { root.sign-out(); }
+                        refresh-shares => { root.refresh-shares(); }
+                        remove-share(id) => { root.remove-share(id); }
+                    }
+
+                    if root.section == 5 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Appearance";
+                        description: "Pick the accent that suits you. The interface updates right away.";
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 44px;
+                            ThemeCard { index: 0; label: "Lime"; swatch: #c6ff4a; selected(index) => { root.theme-changed(index); } }
+                            ThemeCard { index: 1; label: "Violet"; swatch: #c9a6ff; selected(index) => { root.theme-changed(index); } }
+                            ThemeCard { index: 2; label: "Cyan lab"; swatch: #5ee7ff; selected(index) => { root.theme-changed(index); } }
+                            ThemeCard { index: 3; label: "Amber tape"; swatch: #ffb84d; selected(index) => { root.theme-changed(index); } }
+                        }
+                    }
+
+                    if root.section == 5 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Behaviour";
+                        description: "How Shmingus Clips starts, hides and announces itself.";
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "Start the buffer when the app launches"; color: Tokens.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Toggle {
+                                on: root.start-buffer-on-launch;
+                                clicked => { root.start-buffer-on-launch-changed(!root.start-buffer-on-launch); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "Keep running in the tray when the window closes"; color: Tokens.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Toggle {
+                                on: root.tray;
+                                clicked => { root.tray-changed(!root.tray); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "Launch at login"; color: Tokens.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Toggle {
+                                on: root.launch-at-login;
+                                clicked => { root.launch-at-login-changed(!root.launch-at-login); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "Show a notification when a clip is saved"; color: Tokens.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Toggle {
+                                on: root.notifications;
+                                clicked => { root.notifications-changed(!root.notifications); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "Play a short chime when a clip is saved"; color: Tokens.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Toggle {
+                                on: root.clip-sound;
+                                clicked => { root.clip-sound-changed(!root.clip-sound); }
+                            }
+                        }
+                    }
+
+                    if root.section == 5 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Compatibility";
+                        description: "Workarounds for graphics stacks that struggle with the app window.";
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "Draw with software rendering"; color: Tokens.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Toggle {
+                                on: root.software-rendering;
+                                clicked => { root.software-rendering-changed(!root.software-rendering); }
+                            }
+                        }
+                        Text {
+                            text: "Turns itself on after repeated startup crashes on some NVIDIA Wayland setups.";
+                            color: Tokens.faint;
+                            font-size: 11.5px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.section == 6 : Panel {
+                        horizontal-stretch: 1;
+                        title: "Updates";
+                        description: "Shmingus Clips checks for a new release every twelve hours.";
+                        Field {
+                            label: "Installed version";
+                            hint: "Releases are signed and published from the project's GitHub workflow.";
+                            Text {
+                                text: root.version;
+                                font-size: 13px;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            height: 36px;
+                            Text {
+                                text: root.update-status;
+                                color: !root.update-checked
+                                    ? Tokens.faint
+                                    : (root.update-failed ? Tokens.danger : Tokens.success);
+                                font-size: 12.5px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                            if root.update-available : CardButton {
+                                label: root.update-busy ? "Installing…" : "Install update";
+                                icon-text: "M12 4v10 M8 10l4 4 4-4 M4 18h16";
+                                primary: true;
+                                clicked => { root.install-update(); }
+                            }
+                            CardButton {
+                                label: "Check for updates";
+                                icon-text: "M12 4v10 M8 10l4 4 4-4 M4 18h16";
+                                clicked => { root.check-updates(); }
+                            }
+                        }
+                    }
+
+                    if root.section == 7 : DiagnosticsPanel {
+                        horizontal-stretch: 1;
+                        checks: root.diagnostic-checks;
+                        copy-status: root.diagnostics-status;
+                        copy-failed: root.diagnostics-failed;
+                        copy-report => { root.copy-report(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,780 @@
+// Dashboard. Rust contract for the parity additions (all have defaults, so the
+// UI runs before main.rs binds them):
+//  - game-name: the detected game while one is running; "" hides the badge.
+//  - mic-on / desktop-on: current audio switches on the recorder's quiet line.
+//  - toggle-mic: mic switch pressed.
+//  - desktop-audio-changed(bool): desktop-audio switch pressed; Rust applies
+//    the new value.
+//  - open-capture-settings: the encoder/resolution chips were pressed; Rust
+//    should open Settings > Capture, like the Tauri recorder card.
+//  - update-available / update-version / update-busy: an update banner; the
+//    Update button fires install-update, Later fires dismiss-update.
+//  - sharing-enabled / signed-in: when sharing is enabled and Rust reports the
+//    account signed out, a warning banner appears; its button fires
+//    open-sharing-settings.
+//  - onboarding-visible / onboarding-title / onboarding-message /
+//    onboarding-action-label: first-run setup card; its button fires
+//    onboarding-action and the close button fires dismiss-onboarding.
+//  - toast-visible / toast-message / toast-level ("info"|"success"|"error"):
+//    floating save/share/error feedback; the close button fires dismiss-toast.
+import { ScrollView } from "std-widgets.slint";
+import {
+    Banner,
+    ClipCard,
+    ClipCardData,
+    KeyCap,
+    MenuItemData,
+    MenuSurface,
+    PageHead,
+    Pill,
+    SectionHead,
+    Toast,
+    Tokens,
+    Toggle,
+} from "components.slint";
+
+/// A compact text chip on the quiet line; used for the encoder and resolution
+/// so pressing either opens Settings > Capture.
+component QuietChip inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-text: "";
+    callback clicked;
+
+    height: 22px;
+    width: quiet-text.preferred-width + (root.icon-text == "" ? 14px : 33px);
+    border-radius: 6px;
+    background: quiet-touch.has-hover ? Tokens.surface-2 : transparent;
+    animate background { duration: 100ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 5px;
+        alignment: center;
+        if root.icon-text != "" : VerticalLayout {
+            alignment: center;
+            Path {
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: root.icon-text;
+                fill: transparent;
+                stroke: Tokens.muted;
+                stroke-width: 1.6px;
+                width: 12px;
+                height: 12px;
+            }
+        }
+        quiet-text := Text {
+            text: root.label;
+            color: Tokens.muted;
+            font-size: 11.5px;
+            vertical-alignment: center;
+        }
+    }
+    quiet-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Dashboard inherits Rectangle {
+    in property <string> status-label;
+    in property <bool> buffering;
+    in property <string> hotkey;
+    in property <string> hotkey-key1: "Alt";
+    in property <string> hotkey-key2: "C";
+    in property <string> hotkey-key3: "";
+    in property <string> buffered-label;
+    in property <string> target-label;
+    in property <float> fill;
+    in property <string> mic;
+    in property <string> desktop;
+    in property <string> encoder;
+    in property <string> resolution;
+    in property <string> fps-label;
+    in property <string> summary;
+    in-out property <bool> auto-start: true;
+    in property <[ClipCardData]> recent;
+    callback toggle-buffer;
+    callback save-clip;
+    callback open-library;
+    callback auto-start-changed(bool);
+    /// An entry of the recorder card menu was chosen.
+    callback page-menu(string);
+    /// A recent clip was activated, or an entry of its menu was chosen.
+    callback recent-opened(int);
+    callback recent-action(int, string);
+    /// Upload a clip to the share server, through the app-wide share path.
+    callback share-clip(string);
+
+    // --- Parity additions (see the contract comment at the top) ---
+    /// Name of the detected game while one is running; "" hides the badge.
+    in property <string> game-name: "";
+    /// Audio state of the quiet line's two switches.
+    in property <bool> mic-on: true;
+    in property <bool> desktop-on: true;
+    /// Update banner.
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <bool> update-busy: false;
+    /// Sharing warning: shown when sharing is enabled but nobody is signed in.
+    in property <bool> sharing-enabled: false;
+    in property <bool> signed-in: true;
+    /// First-run setup/onboarding card.
+    in property <bool> onboarding-visible: false;
+    in property <string> onboarding-title: "Finish setting up capture";
+    in property <string> onboarding-message: "";
+    in property <string> onboarding-action-label: "Open setup";
+    /// Floating feedback for save/share/error actions.
+    in property <bool> toast-visible: false;
+    in property <string> toast-message: "";
+    in property <string> toast-level: "info";
+
+    callback toggle-mic;
+    callback desktop-audio-changed(bool);
+    callback open-capture-settings;
+    callback install-update;
+    callback dismiss-update;
+    callback open-sharing-settings;
+    callback onboarding-action;
+    callback dismiss-onboarding;
+    callback dismiss-toast;
+
+    // The open context menu: which clip (if any) and where the pointer was.
+    in-out property <int> menu-index: -1;
+    in-out property <string> menu-id: "";
+    in-out property <bool> menu-favorite: false;
+    in-out property <bool> menu-shared: false;
+    in-out property <length> menu-x: 0px;
+    in-out property <length> menu-y: 0px;
+    in-out property <int> recent-delete-armed: -1;
+    // Filled when a menu opens; bound by the popup's content.
+    in-out property <[MenuItemData]> buffer-menu-items: [];
+    in-out property <[MenuItemData]> recent-menu-items: [];
+
+    /// Open the menu for the recorder card at the pointer.
+    public function open-buffer-menu(x: length, y: length) {
+        root.menu-x = x;
+        root.menu-y = y;
+        root.buffer-menu-items = [
+            {
+                label: root.buffering ? "Stop replay buffer" : "Start replay buffer",
+                action: "toggle-buffer",
+                danger: false,
+                divider: false,
+            },
+            { label: "Save clip", action: "save-clip", danger: false, divider: false },
+            { label: "Settings › Capture", action: "settings", danger: false, divider: true },
+            { label: "Open clips folder", action: "open-folder", danger: false, divider: false },
+        ];
+        buffer-popup.show();
+    }
+
+    /// Open the menu for the recent clip at `index` at the pointer.
+    public function open-recent-menu(
+        index: int,
+        id: string,
+        favorite: bool,
+        shared: bool,
+        x: length,
+        y: length,
+    ) {
+        root.menu-index = index;
+        root.menu-id = id;
+        root.menu-favorite = favorite;
+        root.menu-shared = shared;
+        root.menu-x = x;
+        root.menu-y = y;
+        root.recent-menu-items = [
+            { label: "Open", action: "open", danger: false, divider: false },
+            {
+                label: root.menu-favorite ? "Remove from favorites" : "Add to favorites",
+                action: "favorite",
+                danger: false,
+                divider: true,
+            },
+            { label: "Rename…", action: "rename", danger: false, divider: false },
+            { label: "Reveal file", action: "reveal", danger: false, divider: false },
+            { label: "Export…", action: "export", danger: false, divider: false },
+            {
+                label: root.menu-shared ? "Manage share…" : "Share…",
+                action: root.menu-shared ? "manage-share" : "share",
+                danger: false,
+                divider: true,
+            },
+            {
+                label: root.recent-delete-armed == index ? "Confirm delete" : "Delete…",
+                action: "delete",
+                danger: true,
+                divider: false,
+            },
+        ];
+        recent-popup.show();
+    }
+
+    /// Run the recent-clip menu entry that was chosen.
+    public function handle-recent-menu(action: string) {
+        if (action == "open") {
+            root.recent-delete-armed = -1;
+            root.recent-opened(root.menu-index);
+        } else if (action == "share" || action == "manage-share") {
+            // Both upload and re-show the existing link in one path.
+            root.recent-delete-armed = -1;
+            root.share-clip(root.menu-id);
+        } else if (action == "delete") {
+            if (root.recent-delete-armed == root.menu-index) {
+                root.recent-delete-armed = -1;
+                root.recent-action(root.menu-index, "delete");
+            } else {
+                root.recent-delete-armed = root.menu-index;
+            }
+        } else {
+            root.recent-delete-armed = -1;
+            root.recent-action(root.menu-index, action);
+        }
+    }
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+
+    VerticalLayout {
+        padding-top: 34px;
+        padding-bottom: 24px;
+        padding-left: 44px;
+        padding-right: 44px;
+        spacing: 24px;
+        alignment: start;
+
+        PageHead {
+            eyebrow: "";
+            title: "Replay buffer";
+            description: "Save the last few seconds of play whenever something worth keeping happens.";
+            status: "";
+            show-status: false;
+            live: root.buffering;
+        }
+
+        if root.update-available : Banner {
+            tone: "info";
+            title: root.update-version != ""
+                ? "Shmingus Clips \{root.update-version} is available"
+                : "An update is available";
+            message: root.update-busy
+                ? "Downloading and installing…"
+                : "Install now, or postpone and keep working.";
+            action-label: root.update-busy ? "Installing…" : "Update";
+            secondary-label: "Later";
+            action-clicked => { root.install-update(); }
+            secondary-clicked => { root.dismiss-update(); }
+        }
+
+        if root.sharing-enabled && !root.signed-in : Banner {
+            tone: "warn";
+            title: "Signed out of your Shmingus account";
+            message: "Sharing is on, so clips can be uploaded, but no account is signed in. Uploads are refused until you sign in.";
+            action-label: "Open sharing settings";
+            action-clicked => { root.open-sharing-settings(); }
+        }
+
+        if root.onboarding-visible : Banner {
+            tone: "info";
+            title: root.onboarding-title;
+            message: root.onboarding-message;
+            action-label: root.onboarding-action-label;
+            dismissible: true;
+            action-clicked => { root.onboarding-action(); }
+            dismissed => { root.dismiss-onboarding(); }
+        }
+
+        Rectangle {
+            height: body.preferred-height;
+            border-radius: 16px;
+            background: Tokens.surface;
+            border-width: 1px;
+            border-color: root.buffering ? Tokens.accent-soft : Tokens.border;
+
+            // Right-click on the card's empty areas opens its menu; the
+            // buttons below handle their own right-clicks.
+            card-menu-touch := TouchArea {
+                pointer-event(event) => {
+                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                        root.open-buffer-menu(
+                            self.absolute-position.x - root.absolute-position.x + self.mouse-x,
+                            self.absolute-position.y - root.absolute-position.y + self.mouse-y,
+                        );
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+            }
+
+            body := VerticalLayout {
+                padding-top: 16px;
+                padding-bottom: 18px;
+                padding-left: 22px;
+                padding-right: 22px;
+                spacing: 12px;
+                alignment: start;
+
+                HorizontalLayout {
+                    height: 24px;
+                    Text {
+                        text: root.buffering ? "Recording now" : "Ready when you are";
+                        color: root.buffering ? Tokens.accent : Tokens.muted;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Pill {
+                        label: root.status-label;
+                        live: root.buffering;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 40px;
+
+                    VerticalLayout {
+                        width: 340px;
+                        alignment: center;
+                        spacing: 8px;
+
+                        Rectangle {
+                            width: 232px;
+                            height: 46px;
+                            border-radius: 12px;
+                            background: start-touch.has-hover ? Tokens.accent-strong : Tokens.accent;
+                            animate background { duration: 120ms; easing: ease-in-out; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        viewbox-width: 24.0;
+                                        viewbox-height: 24.0;
+                                        commands: "M8 5.5v13l10.5-6.5L8 5.5Z";
+                                        fill: Tokens.accent-ink;
+                                        width: 18px;
+                                        height: 18px;
+                                    }
+                                }
+                                Text {
+                                    text: root.buffering ? "Stop replay buffer" : "Start replay buffer";
+                                    color: Tokens.accent-ink;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            start-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(event) => {
+                                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                        root.open-buffer-menu(
+                                            self.absolute-position.x - root.absolute-position.x + self.mouse-x,
+                                            self.absolute-position.y - root.absolute-position.y + self.mouse-y,
+                                        );
+                                        return EventResult.accept;
+                                    }
+                                    return EventResult.reject;
+                                }
+                                clicked => {
+                                    root.toggle-buffer();
+                                }
+                            }
+                        }
+
+                        if root.buffering : Rectangle {
+                            width: 232px;
+                            height: 38px;
+                            border-radius: 12px;
+                            background: save-touch.has-hover ? Tokens.bg-soft : Tokens.surface;
+                            border-width: 1px;
+                            border-color: Tokens.border;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        viewbox-width: 24.0;
+                                        viewbox-height: 24.0;
+                                        commands: "M5 4h14v16l-7-4.5L5 20Z";
+                                        fill: Tokens.text;
+                                        width: 14px;
+                                        height: 14px;
+                                    }
+                                }
+                                Text {
+                                    text: "Save clip";
+                                    color: Tokens.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            save-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(event) => {
+                                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                        root.open-buffer-menu(
+                                            self.absolute-position.x - root.absolute-position.x + self.mouse-x,
+                                            self.absolute-position.y - root.absolute-position.y + self.mouse-y,
+                                        );
+                                        return EventResult.accept;
+                                    }
+                                    return EventResult.reject;
+                                }
+                                clicked => {
+                                    root.save-clip();
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 5px;
+                            alignment: start;
+                            Text {
+                                text: "Then press";
+                                color: Tokens.muted;
+                                font-size: 12.5px;
+                                vertical-alignment: center;
+                            }
+                            KeyCap { label: root.hotkey-key1; }
+                            Text { text: "+"; color: Tokens.faint; font-size: 12px; vertical-alignment: center; }
+                            KeyCap { label: root.hotkey-key2; }
+                            if root.hotkey-key3 != "" : Text { text: "+"; color: Tokens.faint; font-size: 12px; vertical-alignment: center; }
+                            if root.hotkey-key3 != "" : KeyCap { label: root.hotkey-key3; }
+                            Text {
+                                text: "when something happens.";
+                                color: Tokens.muted;
+                                font-size: 12.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            height: 22px;
+                            Toggle {
+                                on: root.auto-start;
+                                clicked => { root.auto-start-changed(!root.auto-start); }
+                            }
+                            Text {
+                                text: "Start the buffer when a game launches";
+                                color: Tokens.muted;
+                                font-size: 11.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: root.buffered-label;
+                                color: Tokens.text;
+                                font-size: 28px;
+                                font-weight: 650;
+                                letter-spacing: -0.8px;
+                            }
+                            Text {
+                                text: "held";
+                                color: Tokens.muted;
+                                font-size: 12px;
+                                font-weight: 500;
+                                vertical-alignment: bottom;
+                                height: 28px;
+                            }
+                            Text {
+                                text: root.target-label;
+                                color: Tokens.faint;
+                                font-size: 11px;
+                                font-family: "monospace";
+                                horizontal-alignment: right;
+                                vertical-alignment: bottom;
+                                height: 28px;
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        track := Rectangle {
+                            height: 14px;
+                            border-radius: 7px;
+                            border-width: 1px;
+                            border-color: Tokens.border;
+                            background: Tokens.bg-soft;
+                            clip: true;
+                            // One notch every ~20 px whatever the card width,
+                            // so the scale reads as a dense ruler. It is
+                            // drawn first and the fill below covers it.
+                            HorizontalLayout {
+                                width: parent.width;
+                                height: 100%;
+                                padding-left: 0px;
+                                padding-right: 0px;
+                                spacing: 0px;
+                                alignment: space-between;
+                                for tick in 30 : Rectangle {
+                                    width: 1px;
+                                    height: 100%;
+                                    background: Tokens.surface-3;
+                                }
+                            }
+                            Rectangle {
+                                width: track.width * root.fill;
+                                height: 100%;
+                                border-radius: 7px;
+                                background: Tokens.accent;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        height: 1px;
+                        background: Tokens.border;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        height: 24px;
+                        alignment: start;
+
+                        if root.game-name != "" : Rectangle {
+                            height: 22px;
+                            width: game-text.preferred-width + 40px;
+                            border-radius: 6px;
+                            background: rgba(127, 180, 255, 0.12);
+                            border-width: 1px;
+                            border-color: rgba(127, 180, 255, 0.34);
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 5px;
+                                alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        viewbox-width: 24.0;
+                                        viewbox-height: 24.0;
+                                        commands: "M7 8h10v9H7Z M9 12h.01 M15 12h.01 M10 17v2 M14 17v2";
+                                        fill: transparent;
+                                        stroke: Tokens.info;
+                                        stroke-width: 1.6px;
+                                        width: 12px;
+                                        height: 12px;
+                                    }
+                                }
+                                game-text := Text {
+                                    text: root.game-name;
+                                    color: Tokens.info;
+                                    font-size: 11.5px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        if root.game-name != "" : Text {
+                            text: "·";
+                            color: Tokens.faint;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: center;
+                            Toggle {
+                                on: root.mic-on;
+                                clicked => { root.toggle-mic(); }
+                            }
+                            Text {
+                                text: root.mic-on ? "Mic on" : "Mic off";
+                                color: Tokens.muted;
+                                font-size: 11.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text { text: "·"; color: Tokens.faint; font-size: 12px; }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: center;
+                            Toggle {
+                                on: root.desktop-on;
+                                clicked => { root.desktop-audio-changed(!root.desktop-on); }
+                            }
+                            Text {
+                                text: root.desktop-on ? "Desktop audio on" : "Desktop audio off";
+                                color: Tokens.muted;
+                                font-size: 11.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text { text: "·"; color: Tokens.faint; font-size: 12px; }
+
+                        QuietChip {
+                            label: root.encoder;
+                            icon-text: "M5 7h14v10H5Z M9 11h.01 M13 11h.01";
+                            clicked => { root.open-capture-settings(); }
+                        }
+                        Text { text: "·"; color: Tokens.faint; font-size: 12px; }
+                        QuietChip {
+                            label: root.resolution;
+                            icon-text: "M3 5h18v11H3Z M8 20h8";
+                            clicked => { root.open-capture-settings(); }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text { text: root.fps-label; color: Tokens.muted; font-size: 12px; vertical-alignment: center; }
+                        Text { text: "·"; color: Tokens.faint; font-size: 12px; }
+                        Text { text: root.target-label; color: Tokens.muted; font-size: 12px; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        SectionHead {
+            eyebrow: "";
+            title: "Recent clips";
+            action: "View all";
+            action-clicked => {
+                root.open-library();
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 18px;
+            for item[ri] in root.recent : Rectangle {
+                width: (root.width - 142px) / 4;
+                height: recent-card.preferred-height;
+
+                recent-card := ClipCard {
+                    show-favorite: true;
+                    width: parent.width;
+                    data: item;
+                    thumb-height: (root.width - 142px) * 9.0 / 64.0;
+                }
+
+                recent-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                            root.open-recent-menu(
+                                ri,
+                                item.id,
+                                item.favorite,
+                                item.shared,
+                                self.absolute-position.x - root.absolute-position.x + self.mouse-x,
+                                self.absolute-position.y - root.absolute-position.y + self.mouse-y,
+                            );
+                            return EventResult.accept;
+                        }
+                        return EventResult.reject;
+                    }
+                    clicked => {
+                        root.recent-delete-armed = -1;
+                        root.recent-opened(ri);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Tokens.border;
+        }
+        Text {
+            text: root.summary;
+            color: Tokens.muted;
+            font-size: 12px;
+            height: 18px;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            height: 18px;
+            VerticalLayout {
+                alignment: center;
+                Path {
+                    viewbox-width: 24.0;
+                    viewbox-height: 24.0;
+                    commands: "M3 6h18v13H3Z M3 6l9 7 9-7 M9 2h6";
+                    fill: transparent;
+                    stroke: Tokens.muted;
+                    stroke-width: 1.5px;
+                    width: 14px;
+                    height: 14px;
+                }
+            }
+            Text {
+                text: "Clips are saved on this PC. Sharing is optional and uploads only the clips you choose.";
+                color: Tokens.muted;
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+        }
+    }
+    }
+
+    // Save/share/error feedback floats over the page corner so it stays
+    // visible wherever the dashboard is scrolled.
+    toast := Toast {
+        visible: root.toast-visible;
+        tone: root.toast-level;
+        message: root.toast-message;
+        x: max(16px, root.width - toast.width - 24px);
+        y: max(16px, root.height - toast.height - 24px);
+        dismissed => { root.dismiss-toast(); }
+    }
+
+    buffer-popup := PopupWindow {
+        x: max(8px, min(root.menu-x, root.width - 240px));
+        y: max(8px, min(root.menu-y, root.height - (root.buffer-menu-items.length * 34px + 20px)));
+        width: 232px;
+        height: root.buffer-menu-items.length * 34px + 12px;
+        close-policy: close-on-click-outside;
+
+        MenuSurface {
+            width: 100%;
+            height: 100%;
+            items: root.buffer-menu-items;
+            chosen(action) => {
+                buffer-popup.close();
+                root.page-menu(action);
+            }
+        }
+    }
+
+    recent-popup := PopupWindow {
+        x: max(8px, min(root.menu-x, root.width - 240px));
+        y: max(8px, min(root.menu-y, root.height - (root.recent-menu-items.length * 34px + 20px)));
+        width: 232px;
+        height: root.recent-menu-items.length * 34px + 12px;
+        close-policy: close-on-click-outside;
+
+        MenuSurface {
+            width: 100%;
+            height: 100%;
+            items: root.recent-menu-items;
+            chosen(action) => {
+                recent-popup.close();
+                root.handle-recent-menu(action);
+            }
+        }
+    }
+}

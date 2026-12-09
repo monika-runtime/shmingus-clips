@@ -1,0 +1,1199 @@
+// Shared building blocks for every screen. `app.slint` imports this file, and
+// each screen imports only the pieces it uses.
+//
+// Rust contract for the pieces added for dashboard/library/settings parity:
+//  - `CustomGameEntry` mirrors one entry of Settings.customGames (process/name).
+//    SettingsScreen takes it as `custom-games`; Rust owns that list.
+//  - `Banner` and `Toast` are pure UI: they expose `tone` (info/warn/danger/
+//    success), text and action callbacks. Rust only sets the text/tone and
+//    reacts to the callbacks.
+//  - `Slider` is a themed range control. It takes `value` in, reports the new
+//    number through `changed(float)`; Rust writes the setting back into
+//    `value`, exactly like the Tauri Slider.
+//  - `Dropdown` is a themed device/menu picker. It takes `options` and the
+//    selected `selected-index`, and reports the chosen index through
+//    `selected(int)`; Rust supplies both and handles the callback.
+//  - `HotkeyKeys` renders an accelerator from a `[string]` of key names, so a
+//    rebind shows the real keys without hardcoding them.
+
+export struct ClipCardData {
+    /// The library id, so a card menu can ask for that clip to be shared.
+    id: string,
+    favorite: bool,
+    title: string,
+    game: string,
+    duration: string,
+    meta: string,
+    thumb: image,
+    shared: bool,
+}
+
+export struct FilterChipData {
+    label: string,
+    count: string,
+    key: string,
+}
+
+/// A process the person taught game detection, mirroring
+/// `CustomGame { process, name }` in the app model.
+export struct CustomGameEntry {
+    process: string,
+    name: string,
+}
+
+/// One entry of a themed context menu.
+export struct MenuItemData {
+    label: string,
+    /// "open", "favorite", "rename", "reveal", "export", "share",
+    /// "manage-share", "delete", "toggle-buffer", "save-clip", "settings",
+    /// "open-folder", "toggle-play", ...
+    action: string,
+    danger: bool,
+    /// Draw a separator above this entry, grouping the menu.
+    divider: bool,
+}
+
+export global Tokens {
+    // 0 lime, 1 violet, 2 cyan, 3 amber. Everything below follows the picker.
+    in-out property <int> theme: 0;
+
+    out property <color> bg: theme == 1 ? #0b0910 : theme == 2 ? #060b0e : theme == 3 ? #0c0a08 : #0b0d10;
+    out property <color> bg-soft: theme == 1 ? #0f0c16 : theme == 2 ? #091116 : theme == 3 ? #100d0a : #0e1116;
+    out property <color> surface: theme == 1 ? #17121f : theme == 2 ? #0f181e : theme == 3 ? #1a1510 : #151a20;
+    out property <color> surface-2: theme == 1 ? #1e1829 : theme == 2 ? #14212a : theme == 3 ? #221b14 : #1a2028;
+    out property <color> surface-3: theme == 1 ? #332d3e : theme == 2 ? #29363f : theme == 3 ? #373028 : #222a33;
+    out property <color> border: theme == 1 ? #2b2338 : theme == 2 ? #1e2f3a : theme == 3 ? #2e251b : #232a32;
+    out property <color> border-strong: theme == 1 ? #3a304b : theme == 2 ? #2a4050 : theme == 3 ? #3d3224 : #313b46;
+    out property <color> text: theme == 1 ? #f1ebfa : theme == 2 ? #e6f5fa : theme == 3 ? #f4ece1 : #ecf1f5;
+    out property <color> muted: theme == 1 ? #b0a3c2 : theme == 2 ? #9bb3bf : theme == 3 ? #b3a392 : #98a5b1;
+    out property <color> faint: theme == 1 ? #7c708d : theme == 2 ? #6b8492 : theme == 3 ? #7d7060 : #69757f;
+    out property <color> accent: theme == 1 ? #c9a6ff : theme == 2 ? #5ee7ff : theme == 3 ? #ffb84d : #c6ff4a;
+    out property <color> accent-strong: theme == 1 ? #b58bff : theme == 2 ? #3ad4ef : theme == 3 ? #ffa726 : #b6f52e;
+    out property <color> accent-soft: theme == 1 ? rgba(201, 166, 255, 0.12) : theme == 2 ? rgba(94, 231, 255, 0.12) : theme == 3 ? rgba(255, 184, 77, 0.12) : rgba(198, 255, 74, 0.12);
+    out property <color> accent-ink: theme == 1 ? #160b26 : theme == 2 ? #04141a : theme == 3 ? #1c1205 : #111704;
+    out property <color> info: #7fb4ff;
+    out property <color> warn: #ff8a3d;
+    out property <color> danger: #ff6b6b;
+    out property <color> success: #8ce99a;
+    // The player: a near-black stage behind the video and a translucent
+    // scrim for the overlay controls and badges drawn on top of it.
+    out property <color> video-bg: theme == 1 ? #05040a : theme == 2 ? #03070a : theme == 3 ? #0a0704 : #05070a;
+    out property <color> scrim: theme == 1 ? rgba(5, 4, 10, 0.62) : theme == 2 ? rgba(3, 7, 10, 0.62) : theme == 3 ? rgba(10, 7, 4, 0.62) : rgba(5, 7, 10, 0.62);
+    out property <color> scrim-soft: theme == 1 ? rgba(5, 4, 10, 0.45) : theme == 2 ? rgba(3, 7, 10, 0.45) : theme == 3 ? rgba(10, 7, 4, 0.45) : rgba(5, 7, 10, 0.45);
+}
+
+/// One row in a themed context menu.
+component ContextMenuItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    in property <bool> divider: false;
+    callback clicked;
+
+    height: 34px;
+    border-radius: 8px;
+    background: item-touch.has-hover
+        ? (root.danger ? rgba(255, 107, 107, 0.12) : Tokens.surface-2)
+        : transparent;
+    animate background { duration: 100ms; easing: ease-in-out; }
+
+    if root.divider : Rectangle {
+        x: 8px;
+        y: 0px;
+        width: parent.width - 16px;
+        height: 1px;
+        background: Tokens.border;
+    }
+
+    Text {
+        x: 12px;
+        y: root.divider ? 7px : 6px;
+        width: parent.width - 24px;
+        height: 22px;
+        text: root.label;
+        color: root.danger ? Tokens.danger : Tokens.text;
+        font-size: 12.5px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    item-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// The themed surface of a context menu. Place it inside a `PopupWindow` so
+/// the owning screen can position it at the pointer and let it close on an
+/// outside click or Escape.
+export component MenuSurface inherits Rectangle {
+    in property <[MenuItemData]> items;
+    callback chosen(string);
+
+    border-radius: 12px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: Tokens.border-strong;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: rgba(0, 0, 0, 0.45);
+    clip: true;
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 0px;
+        for item in root.items : ContextMenuItem {
+            label: item.label;
+            danger: item.danger;
+            divider: item.divider;
+            clicked => {
+                root.chosen(item.action);
+            }
+        }
+    }
+}
+
+export component PlayMark inherits Path {
+    viewbox-width: 24.0;
+    viewbox-height: 24.0;
+    commands: "M8 5.5v13l10.5-6.5L8 5.5Z";
+    fill: Tokens.accent-ink;
+    width: 18px;
+    height: 18px;
+}
+
+export component Brand inherits Rectangle {
+    in property <bool> active;
+    callback clicked;
+
+    width: 76px;
+    height: 64px;
+    border-radius: 12px;
+    background: active ? Tokens.surface : (brand-touch.has-hover ? Tokens.surface : transparent);
+    animate background { duration: 120ms; easing: ease-in-out; }
+    border-width: 1px;
+    border-color: active ? Tokens.border : transparent;
+
+    Rectangle {
+        x: (root.width - 36px) / 2;
+        y: 4px;
+        width: 36px;
+        height: 36px;
+        border-radius: 11px;
+        background: root.active ? Tokens.accent : Tokens.surface-3;
+        PlayMark {
+            x: 9px;
+            y: 9px;
+            fill: root.active ? Tokens.accent-ink : Tokens.accent;
+        }
+    }
+    Text {
+        x: 0px;
+        y: 45px;
+        width: root.width;
+        height: 16px;
+        text: "Dashboard";
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.4px;
+        color: root.active ? Tokens.accent : Tokens.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    brand-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> icon-text;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+
+    width: 76px;
+    height: 58px;
+    border-radius: 12px;
+    background: active ? Tokens.surface : (nav-touch.has-hover ? Tokens.surface : transparent);
+    animate background { duration: 120ms; easing: ease-in-out; }
+    border-width: 1px;
+    border-color: active ? Tokens.border : transparent;
+
+    VerticalLayout {
+        width: parent.width;
+        alignment: center;
+        spacing: 5px;
+        HorizontalLayout {
+            width: parent.width;
+            alignment: center;
+            Path {
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: root.icon-text;
+                fill: transparent;
+                stroke: active ? Tokens.accent : Tokens.muted;
+                stroke-width: 1.8px;
+                width: 19px;
+                height: 19px;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: 10.5px;
+            font-weight: 600;
+            letter-spacing: 0.4px;
+            color: active ? Tokens.accent : Tokens.muted;
+            width: parent.width;
+            horizontal-alignment: center;
+        }
+    }
+
+    nav-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> label;
+    in property <bool> live;
+    height: 26px;
+    width: pill-text.preferred-width + 32px;
+    border-radius: 13px;
+    background: live ? Tokens.accent-soft : Tokens.surface-2;
+    border-width: 1px;
+    border-color: live ? Tokens.accent : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 11px;
+        spacing: 6px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.live ? Tokens.accent : Tokens.faint;
+            }
+        }
+        pill-text := Text {
+            text: root.label;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.66px;
+            color: root.live ? Tokens.accent : Tokens.muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component PageHead inherits HorizontalLayout {
+    in property <string> eyebrow;
+    in property <string> title;
+    in property <string> description;
+    in property <string> status;
+    in property <bool> show-status;
+    in property <bool> live;
+
+    height: 90px;
+    spacing: 24px;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: end;
+        spacing: 4px;
+        Text {
+            visible: root.eyebrow != "";
+            text: root.eyebrow;
+            color: Tokens.accent;
+            opacity: 0.85;
+            font-size: 10.5px;
+            font-weight: 600;
+            letter-spacing: 1.7px;
+        }
+        Text {
+            text: root.title;
+            color: Tokens.text;
+            font-size: 28px;
+            font-weight: 650;
+            letter-spacing: -0.8px;
+            height: 34px;
+            vertical-alignment: bottom;
+        }
+        Text {
+            text: root.description;
+            color: Tokens.muted;
+            font-size: 13px;
+            width: 720px;
+            overflow: elide;
+            height: 19px;
+            vertical-alignment: top;
+        }
+    }
+
+    VerticalLayout {
+        alignment: end;
+        if root.show-status : Pill {
+            label: root.status;
+            live: root.live;
+        }
+    }
+}
+
+export component CardButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-text;
+    in property <bool> primary;
+    in property <bool> ghost;
+    callback clicked;
+
+    height: 36px;
+    width: label-text.preferred-width + (root.icon-text == "" ? 28px : 46px);
+    border-radius: 12px;
+    background: primary ? (card-touch.has-hover ? Tokens.accent-strong : Tokens.accent) : ghost ? (card-touch.has-hover ? Tokens.surface : transparent) : (card-touch.has-hover ? Tokens.surface-3 : Tokens.surface-2);
+    border-width: 1px;
+    border-color: primary ? Tokens.accent : ghost ? transparent : (card-touch.has-hover ? Tokens.border-strong : Tokens.border);
+    animate background { duration: 120ms; easing: ease-in-out; }
+    animate border-color { duration: 120ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.icon-text != "" : VerticalLayout {
+            alignment: center;
+            Path {
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: root.icon-text;
+                fill: transparent;
+                stroke: primary ? Tokens.accent-ink : Tokens.text;
+                stroke-width: 1.6px;
+                width: 15px;
+                height: 15px;
+            }
+        }
+        label-text := Text {
+            text: root.label;
+            color: primary ? Tokens.accent-ink : Tokens.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    card-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> label;
+    in property <string> count;
+    in property <bool> active;
+    in property <bool> strong: false;
+    callback clicked;
+
+    height: 30px;
+    width: chip-text.preferred-width + (root.count == "" ? 28px : 52px);
+    border-radius: 8px;
+    background: active ? (strong ? Tokens.accent : Tokens.accent-soft) : (chip-touch.has-hover ? Tokens.surface-2 : Tokens.surface);
+    border-width: 1px;
+    border-color: active ? Tokens.accent : (chip-touch.has-hover ? Tokens.border-strong : Tokens.border);
+    animate background { duration: 120ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        chip-text := Text {
+            text: root.label;
+            color: active ? (strong ? Tokens.accent-ink : Tokens.accent) : Tokens.muted;
+            font-size: 12px;
+            font-weight: active ? 600 : 500;
+            vertical-alignment: center;
+        }
+        if root.count != "" : Text {
+            text: root.count;
+            color: active ? (strong ? Tokens.accent-ink : Tokens.accent) : Tokens.faint;
+            font-size: 10.5px;
+            vertical-alignment: center;
+        }
+    }
+
+    chip-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 22px;
+    width: 38px;
+    border-radius: 11px;
+    opacity: enabled ? 1.0 : 0.45;
+    background: on ? Tokens.accent : Tokens.surface-3;
+    border-width: 1px;
+    border-color: on ? Tokens.accent : Tokens.border-strong;
+    Rectangle {
+        x: root.on ? 19px : 2px;
+        y: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.on ? Tokens.accent-ink : Tokens.muted;
+    }
+    toggle-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component KeyCap inherits Rectangle {
+    in property <string> label;
+    width: key-text.preferred-width + 14px;
+    height: 24px;
+    border-radius: 6px;
+    background: Tokens.surface-2;
+    border-width: 1px;
+    border-color: Tokens.border-strong;
+    key-text := Text {
+        text: root.label;
+        color: Tokens.text;
+        font-size: 11px;
+        font-weight: 600;
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// A row of key caps for one accelerator, e.g. ["Ctrl", "Alt", "B"]. The
+/// SettingsScreen feeds it the live key list of each hotkey, so a rebind shows
+/// the new keys without any hardcoded Alt/C.
+export component HotkeyKeys inherits HorizontalLayout {
+    in property <[string]> keys: [];
+    spacing: 6px;
+    height: 24px;
+    alignment: start;
+
+    for key[i] in root.keys : HorizontalLayout {
+        spacing: 6px;
+        alignment: center;
+        if i > 0 : Text {
+            text: "+";
+            color: Tokens.faint;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+        KeyCap { label: key; }
+    }
+}
+
+/// A themed range control. `value` is supplied by Rust; dragging or clicking
+/// reports the snapped number through `changed(float)`, and Rust writes the
+/// accepted value back so the knob follows the stored setting.
+export component Slider inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> value-label;
+    in property <float> min: 0.0;
+    in property <float> max: 1.0;
+    in property <float> step: 0.05;
+    in property <float> value: 0.0;
+    in property <bool> enabled: true;
+    callback changed(float);
+
+    spacing: 5px;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    property <float> ratio: clamp((root.value - root.min) / (root.max - root.min), 0.0, 1.0);
+
+    HorizontalLayout {
+        height: 18px;
+        Text {
+            text: root.label;
+            color: Tokens.text;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.value-label;
+            color: Tokens.muted;
+            font-size: 12px;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        visible: root.hint != "";
+        text: root.hint;
+        color: Tokens.muted;
+        font-size: 11.5px;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        height: 20px;
+        Rectangle {
+            x: 0px;
+            y: 6px;
+            width: 100%;
+            height: 8px;
+            border-radius: 4px;
+            background: Tokens.surface-3;
+        }
+        Rectangle {
+            x: 0px;
+            y: 6px;
+            width: root.width * root.ratio;
+            height: 8px;
+            border-radius: 4px;
+            background: Tokens.accent;
+        }
+        Rectangle {
+            x: clamp(root.width * root.ratio - 8px, 0px, root.width - 16px);
+            y: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: Tokens.text;
+            border-width: 2px;
+            border-color: Tokens.accent;
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down
+                    || (event.kind == PointerEventKind.move && self.pressed)) {
+                    root.set-from-x(self.mouse-x);
+                    return EventResult.accept;
+                }
+                return EventResult.reject;
+            }
+            clicked => {
+                root.set-from-x(self.mouse-x);
+            }
+        }
+    }
+
+    function set-from-x(x: length) {
+        if (!root.enabled || root.width <= 0px) {
+            return;
+        }
+        let span = root.max - root.min;
+        let frac = clamp(x / root.width, 0.0, 1.0);
+        let stepped = root.step > 0.0 ? round(frac * span / root.step) * root.step : frac * span;
+        root.changed(clamp(root.min + stepped, root.min, root.max));
+    }
+}
+
+/// A themed picker used for the microphone device list. `options` and
+/// `selected-index` come from Rust; choosing an entry reports its index.
+export component Dropdown inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <[string]> options: [];
+    in property <int> selected-index: 0;
+    in property <bool> enabled: true;
+    callback selected(int);
+
+    height: 34px;
+    width: 100%;
+    border-radius: 10px;
+    background: !root.enabled
+        ? Tokens.bg-soft
+        : (touch.has-hover ? Tokens.surface-2 : Tokens.bg-soft);
+    border-width: 1px;
+    border-color: root.enabled && touch.has-hover ? Tokens.border-strong : Tokens.border;
+    opacity: root.enabled ? 1.0 : 0.45;
+    animate background { duration: 120ms; easing: ease-in-out; }
+    animate border-color { duration: 120ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: root.value != "" ? root.value : (root.label != "" ? root.label : "Choose…");
+            color: root.value != "" ? Tokens.text : Tokens.faint;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Path {
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: "M7 10l5 5 5-5";
+                fill: transparent;
+                stroke: Tokens.muted;
+                stroke-width: 1.8px;
+                width: 14px;
+                height: 14px;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.enabled && root.options.length > 0) {
+                drop.show();
+            }
+        }
+    }
+
+    drop := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: max(root.width, 220px);
+        height: root.options.length * 34px + 12px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: 12px;
+            background: Tokens.surface;
+            border-width: 1px;
+            border-color: Tokens.border-strong;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: rgba(0, 0, 0, 0.45);
+            clip: true;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 0px;
+                for option[i] in root.options : Rectangle {
+                    height: 34px;
+                    border-radius: 8px;
+                    background: option-touch.has-hover ? Tokens.surface-2 : transparent;
+                    animate background { duration: 100ms; easing: ease-in-out; }
+                    Text {
+                        x: 12px;
+                        y: 6px;
+                        width: parent.width - 24px;
+                        height: 22px;
+                        text: option;
+                        color: i == root.selected-index ? Tokens.accent : Tokens.text;
+                        font-size: 12.5px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    option-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            drop.close();
+                            root.selected(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A wide inline notice used for updates, sharing warnings and setup hints.
+/// `tone` is "info", "warn", "danger" or "success". Actions and dismissal are
+/// reported to the owner, which clears the matching condition in Rust.
+export component Banner inherits Rectangle {
+    in property <string> tone: "info";
+    in property <string> title;
+    in property <string> message;
+    in property <string> action-label: "";
+    in property <string> secondary-label: "";
+    in property <bool> dismissible: false;
+    callback action-clicked;
+    callback secondary-clicked;
+    callback dismissed;
+
+    height: body.preferred-height;
+    border-radius: 14px;
+    background: root.tone == "warn"
+        ? rgba(255, 138, 61, 0.10)
+        : root.tone == "danger"
+            ? rgba(255, 107, 107, 0.10)
+            : root.tone == "success"
+                ? rgba(140, 233, 154, 0.10)
+                : Tokens.accent-soft;
+    border-width: 1px;
+    border-color: root.tone == "warn"
+        ? rgba(255, 138, 61, 0.42)
+        : root.tone == "danger"
+            ? rgba(255, 107, 107, 0.42)
+            : root.tone == "success"
+                ? rgba(140, 233, 154, 0.42)
+                : Tokens.border-strong;
+
+    property <color> tone-color: root.tone == "warn"
+        ? Tokens.warn
+        : root.tone == "danger"
+            ? Tokens.danger
+            : root.tone == "success"
+                ? Tokens.success
+                : Tokens.accent;
+
+    body := HorizontalLayout {
+        padding-top: 14px;
+        padding-bottom: 14px;
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 12px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 3px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.tone-color;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text {
+                text: root.title;
+                color: Tokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.message != "";
+                text: root.message;
+                color: Tokens.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.action-label != "" : CardButton {
+                label: root.action-label;
+                primary: true;
+                height: 32px;
+                clicked => {
+                    root.action-clicked();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.secondary-label != "" : CardButton {
+                label: root.secondary-label;
+                ghost: true;
+                height: 32px;
+                clicked => {
+                    root.secondary-clicked();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            if root.dismissible : Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 6px;
+                background: dismiss-touch.has-hover ? Tokens.surface-2 : transparent;
+                Path {
+                    x: 6px;
+                    y: 6px;
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 24.0;
+                    viewbox-height: 24.0;
+                    commands: "M6 6l12 12 M18 6L6 18";
+                    fill: transparent;
+                    stroke: Tokens.muted;
+                    stroke-width: 2px;
+                }
+                dismiss-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.dismissed();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A floating status line for save/share/error feedback. The dashboard places
+/// it over the page corner; Rust fills the text and tone, and clears it when
+/// `dismissed` fires.
+export component Toast inherits Rectangle {
+    in property <string> tone: "info";
+    in property <string> message;
+    callback dismissed;
+
+    width: 360px;
+    height: body.preferred-height;
+    border-radius: 12px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: root.tone == "error"
+        ? rgba(255, 107, 107, 0.50)
+        : root.tone == "success"
+            ? rgba(140, 233, 154, 0.50)
+            : Tokens.border-strong;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: rgba(0, 0, 0, 0.50);
+
+    body := HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 10px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 5px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.tone == "error"
+                    ? Tokens.danger
+                    : root.tone == "success"
+                        ? Tokens.success
+                        : Tokens.info;
+            }
+        }
+        Text {
+            text: root.message;
+            color: Tokens.text;
+            font-size: 12.5px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            background: close-touch.has-hover ? Tokens.surface-2 : transparent;
+            Path {
+                x: 6px;
+                y: 6px;
+                width: 10px;
+                height: 10px;
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: "M6 6l12 12 M18 6L6 18";
+                fill: transparent;
+                stroke: Tokens.muted;
+                stroke-width: 2px;
+            }
+            close-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.dismissed();
+                }
+            }
+        }
+    }
+}
+
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: 5px;
+
+    Text {
+        text: root.label;
+        color: Tokens.text;
+        font-size: 12.5px;
+        font-weight: 600;
+    }
+    Text {
+        visible: root.hint != "";
+        text: root.hint;
+        color: Tokens.muted;
+        font-size: 11.5px;
+        wrap: word-wrap;
+    }
+    @children
+}
+
+export component Panel inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    border-radius: 16px;
+    background: Tokens.surface;
+    border-width: 1px;
+    border-color: Tokens.border;
+
+    VerticalLayout {
+        padding-top: 22px;
+        padding-bottom: 22px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 18px;
+        alignment: start;
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: root.title;
+                color: Tokens.text;
+                font-size: 17px;
+                font-weight: 600;
+                letter-spacing: -0.2px;
+            }
+            Text {
+                text: root.description;
+                color: Tokens.muted;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+export component ThemeCard inherits Rectangle {
+    in property <int> index;
+    in property <string> label;
+    in property <color> swatch;
+    callback selected(int);
+
+    width: 120px;
+    height: 44px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Tokens.theme == root.index ? Tokens.accent : (theme-touch.has-hover ? Tokens.border-strong : Tokens.border);
+    background: Tokens.theme == root.index ? Tokens.surface-2 : (theme-touch.has-hover ? Tokens.surface-2 : Tokens.surface);
+    animate background { duration: 120ms; easing: ease-in-out; }
+    animate border-color { duration: 120ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 3px;
+                background: root.swatch;
+            }
+        }
+        Text {
+            text: root.label;
+            color: Tokens.theme == root.index ? Tokens.text : Tokens.muted;
+            font-size: 12.5px;
+            vertical-alignment: center;
+        }
+    }
+
+    theme-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            Tokens.theme = root.index;
+            root.selected(root.index);
+        }
+    }
+}
+
+export component ClipCard inherits VerticalLayout {
+    in property <ClipCardData> data;
+    in property <bool> show-favorite: false;
+    /// Draw the small "Shared" badge over the thumbnail when the clip has a
+    /// public share link (`data.shared`).
+    in property <bool> show-shared: true;
+    in property <length> thumb-height: 147px;
+    spacing: 7px;
+
+    Rectangle {
+        height: root.thumb-height;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: thumb-touch.has-hover ? Tokens.border-strong : Tokens.border;
+        animate border-color { duration: 120ms; easing: ease-in-out; }
+        background: @linear-gradient(135deg, #1b222a 0%, #0d1116 100%);
+        clip: true;
+        Image {
+            source: root.data.thumb;
+            image-fit: cover;
+            width: 100%;
+            height: 100%;
+        }
+        Rectangle {
+            visible: root.data.game != "";
+            x: 8px;
+            y: 8px;
+            width: game-label.preferred-width + 14px;
+            height: 20px;
+            border-radius: 6px;
+            background: rgba(11, 13, 16, 0.72);
+            game-label := Text {
+                text: root.data.game;
+                color: Tokens.text;
+                font-size: 10px;
+                font-weight: 600;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if root.show-favorite && root.data.favorite : Rectangle {
+            x: parent.width - 28px;
+            y: 8px;
+            width: 20px;
+            height: 20px;
+            border-radius: 6px;
+            background: rgba(11, 13, 16, 0.72);
+            Path {
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: "M12 20s-7-4.35-7-9.2A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.8C19 15.65 12 20 12 20Z";
+                fill: Tokens.accent;
+                x: 3px;
+                y: 3px;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        if root.show-shared && root.data.shared : Rectangle {
+            x: 8px;
+            y: parent.height - 26px;
+            width: shared-label.preferred-width + 28px;
+            height: 18px;
+            border-radius: 5px;
+            background: rgba(11, 13, 16, 0.82);
+            border-width: 1px;
+            border-color: rgba(127, 180, 255, 0.34);
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 4px;
+                alignment: center;
+                VerticalLayout {
+                    alignment: center;
+                    Path {
+                        viewbox-width: 24.0;
+                        viewbox-height: 24.0;
+                        commands: "M9 15l6-6 M8 12l-2 2a3 3 0 0 0 4 4l2-2 M16 12l2-2a3 3 0 0 0-4-4l-2 2";
+                        fill: transparent;
+                        stroke: Tokens.info;
+                        stroke-width: 1.8px;
+                        width: 10px;
+                        height: 10px;
+                    }
+                }
+                shared-label := Text {
+                    text: "Shared";
+                    color: Tokens.info;
+                    font-size: 9.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Rectangle {
+            x: parent.width - duration-label.preferred-width - 18px;
+            y: parent.height - 26px;
+            width: duration-label.preferred-width + 12px;
+            height: 18px;
+            border-radius: 5px;
+            background: rgba(11, 13, 16, 0.72);
+            duration-label := Text {
+                text: root.data.duration;
+                color: Tokens.text;
+                font-family: "monospace";
+                font-size: 10px;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        thumb-touch := TouchArea { }
+    }
+    Text {
+        text: root.data.title;
+        color: Tokens.text;
+        font-size: 12.5px;
+        font-weight: 500;
+        overflow: elide;
+    }
+    Text {
+        text: root.data.meta;
+        color: Tokens.muted;
+        font-family: "monospace";
+        font-size: 10.5px;
+        overflow: elide;
+    }
+}
+
+export component SectionHead inherits HorizontalLayout {
+    in property <string> eyebrow;
+    in property <string> title;
+    in property <string> action;
+    callback action-clicked;
+
+    height: 44px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: end;
+        spacing: 0px;
+        Text {
+            visible: root.eyebrow != "";
+            text: root.eyebrow;
+            color: Tokens.faint;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 1.4px;
+        }
+        Text {
+            text: root.title;
+            color: Tokens.text;
+            font-size: 17px;
+            font-weight: 600;
+            height: 25px;
+            vertical-alignment: bottom;
+        }
+    }
+    VerticalLayout {
+        alignment: end;
+        CardButton {
+            visible: root.action != "";
+            label: root.action;
+            ghost: true;
+            clicked => {
+                root.action-clicked();
+            }
+        }
+    }
+}
