@@ -298,6 +298,64 @@ export component Dashboard inherits Rectangle {
         }
     }
 
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        // Page notices sit above the content, flush with the sidebar side of
+        // the page, instead of floating inside the scrolling body.
+        if root.required-version-visible || (root.update-available && !root.required-version-visible) || (root.sharing-enabled && !root.signed-in) || root.onboarding-visible : VerticalLayout {
+            width: 100%;
+            spacing: 1px;
+
+        // Two different situations, two different banners. The server refusing
+        // this build is urgent and comes first; a newer release that the server
+        // still accepts is a suggestion.
+        if root.required-version-visible : Banner {
+            flush: true;
+            tone: "danger";
+            title: "This version can no longer upload";
+            message: root.required-version-message;
+            action-label: "Open updates";
+            action-clicked => { root.open-updates-settings(); }
+        }
+        if root.update-available && !root.required-version-visible : Banner {
+            flush: true;
+            tone: "info";
+            title: root.update-version != ""
+                ? "Shmingus Clips \{root.update-version} is available"
+                : "An update is available";
+            message: root.update-busy
+                ? "Downloading and installing…"
+                : "Install now, or later when it suits you.";
+            action-label: root.update-busy ? "Installing…" : "Update";
+            secondary-label: "Later";
+            action-clicked => { root.install-update(); }
+            secondary-clicked => { root.dismiss-update(); }
+        }
+
+        if root.sharing-enabled && !root.signed-in : Banner {
+            flush: true;
+            tone: "warn";
+            title: "Signed out of your Shmingus account";
+            message: "Sharing is on, so clips can be uploaded, but no account is signed in. Uploads are refused until you sign in.";
+            action-label: "Open sharing settings";
+            action-clicked => { root.open-sharing-settings(); }
+        }
+
+        if root.onboarding-visible : Banner {
+            flush: true;
+            tone: "info";
+            title: root.onboarding-title;
+            message: root.onboarding-message;
+            action-label: root.onboarding-action-label;
+            dismissible: true;
+            action-clicked => { root.onboarding-action(); }
+            dismissed => { root.dismiss-onboarding(); }
+        }
+
+        }
+
     ScrollView {
         width: 100%;
         height: 100%;
@@ -317,48 +375,6 @@ export component Dashboard inherits Rectangle {
             status: "";
             show-status: false;
             live: root.buffering;
-        }
-
-        // Two different situations, two different banners. The server refusing
-        // this build is urgent and comes first; a newer release that the server
-        // still accepts is a suggestion.
-        if root.required-version-visible : Banner {
-            tone: "danger";
-            title: "This version can no longer upload";
-            message: root.required-version-message;
-            action-label: "Open updates";
-            action-clicked => { root.open-updates-settings(); }
-        }
-        if root.update-available && !root.required-version-visible : Banner {
-            tone: "info";
-            title: root.update-version != ""
-                ? "Shmingus Clips \{root.update-version} is available"
-                : "An update is available";
-            message: root.update-busy
-                ? "Downloading and installing…"
-                : "Install now, or later when it suits you.";
-            action-label: root.update-busy ? "Installing…" : "Update";
-            secondary-label: "Later";
-            action-clicked => { root.install-update(); }
-            secondary-clicked => { root.dismiss-update(); }
-        }
-
-        if root.sharing-enabled && !root.signed-in : Banner {
-            tone: "warn";
-            title: "Signed out of your Shmingus account";
-            message: "Sharing is on, so clips can be uploaded, but no account is signed in. Uploads are refused until you sign in.";
-            action-label: "Open sharing settings";
-            action-clicked => { root.open-sharing-settings(); }
-        }
-
-        if root.onboarding-visible : Banner {
-            tone: "info";
-            title: root.onboarding-title;
-            message: root.onboarding-message;
-            action-label: root.onboarding-action-label;
-            dismissible: true;
-            action-clicked => { root.onboarding-action(); }
-            dismissed => { root.dismiss-onboarding(); }
         }
 
         Rectangle {
@@ -766,6 +782,7 @@ export component Dashboard inherits Rectangle {
                 vertical-alignment: center;
             }
         }
+    }
     }
     }
 

@@ -728,20 +728,22 @@ export component Banner inherits Rectangle {
     in property <string> action-label: "";
     in property <string> secondary-label: "";
     in property <bool> dismissible: false;
+    /// True for a banner that spans the whole page as a strip.
+    in property <bool> flush: false;
     callback action-clicked;
     callback secondary-clicked;
     callback dismissed;
 
     height: body.preferred-height;
-    border-radius: 14px;
+    border-radius: root.flush ? 0px : 14px;
     background: root.tone == "warn"
         ? rgba(255, 138, 61, 0.10)
         : root.tone == "danger"
-            ? rgba(255, 107, 107, 0.10)
+            ? rgba(255, 64, 64, 0.28)
             : root.tone == "success"
                 ? rgba(140, 233, 154, 0.10)
                 : Tokens.accent-soft;
-    border-width: 1px;
+    border-width: root.tone == "danger" ? 2px : 1px;
     border-color: root.tone == "warn"
         ? rgba(255, 138, 61, 0.42)
         : root.tone == "danger"
@@ -759,90 +761,101 @@ export component Banner inherits Rectangle {
                 : Tokens.accent;
 
     body := HorizontalLayout {
-        // The body has to span the banner: a layout inside a Rectangle keeps
-        // its preferred width otherwise, which left the buttons stranded in
-        // the middle with empty banner to their right.
+        // Two groups, pushed apart: dot and text on the left, the buttons on
+        // the right edge. A flexible text column inside the layout did not
+        // move them, because a layout child of a Rectangle only takes its
+        // preferred width.
         width: 100%;
         padding-top: 14px;
         padding-bottom: 14px;
         padding-left: 16px;
         padding-right: 14px;
         spacing: 12px;
-        alignment: start;
+        alignment: space-between;
 
-        VerticalLayout {
+        HorizontalLayout {
+            spacing: 12px;
             alignment: start;
-            padding-top: 3px;
-            Rectangle {
-                width: 8px;
-                height: 8px;
-                border-radius: 4px;
-                background: root.tone-color;
+
+            VerticalLayout {
+                alignment: start;
+                padding-top: 3px;
+                Rectangle {
+                    width: root.tone == "danger" ? 10px : 8px;
+                    height: root.tone == "danger" ? 10px : 8px;
+                    border-radius: 5px;
+                    background: root.tone-color;
+                }
             }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 3px;
-            Text {
-                text: root.title;
-                color: Tokens.text;
-                font-size: 13px;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-            Text {
-                visible: root.message != "";
-                text: root.message;
-                color: Tokens.muted;
-                font-size: 12px;
-                wrap: word-wrap;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            if root.action-label != "" : CardButton {
-                label: root.action-label;
-                primary: true;
-                height: 32px;
-                clicked => {
-                    root.action-clicked();
+            VerticalLayout {
+                spacing: 3px;
+                Text {
+                    text: root.title;
+                    color: root.tone == "danger" ? #ffe0e0 : Tokens.text;
+                    font-size: 13px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    visible: root.message != "";
+                    text: root.message;
+                    color: Tokens.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
                 }
             }
         }
-        VerticalLayout {
-            alignment: center;
-            if root.secondary-label != "" : CardButton {
-                label: root.secondary-label;
-                ghost: true;
-                height: 32px;
-                clicked => {
-                    root.secondary-clicked();
-                }
-            }
-        }
-        VerticalLayout {
-            alignment: start;
-            if root.dismissible : Rectangle {
-                width: 22px;
-                height: 22px;
-                border-radius: 6px;
-                background: dismiss-touch.has-hover ? Tokens.surface-2 : transparent;
-                Path {
-                    x: 6px;
-                    y: 6px;
-                    width: 10px;
-                    height: 10px;
-                    viewbox-width: 24.0;
-                    viewbox-height: 24.0;
-                    commands: "M6 6l12 12 M18 6L6 18";
-                    fill: transparent;
-                    stroke: Tokens.muted;
-                    stroke-width: 2px;
-                }
-                dismiss-touch := TouchArea {
-                    mouse-cursor: pointer;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+                if root.action-label != "" : CardButton {
+                    label: root.action-label;
+                    primary: true;
+                    height: 32px;
                     clicked => {
-                        root.dismissed();
+                        root.action-clicked();
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                if root.secondary-label != "" : CardButton {
+                    label: root.secondary-label;
+                    ghost: true;
+                    height: 32px;
+                    clicked => {
+                        root.secondary-clicked();
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                if root.dismissible : Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: dismiss-touch.has-hover ? Tokens.surface-2 : transparent;
+                    Path {
+                        x: 6px;
+                        y: 6px;
+                        width: 10px;
+                        height: 10px;
+                        viewbox-width: 24.0;
+                        viewbox-height: 24.0;
+                        commands: "M6 6l12 12 M18 6L6 18";
+                        fill: transparent;
+                        stroke: Tokens.muted;
+                        stroke-width: 2px;
+                    }
+                    dismiss-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.dismissed();
+                        }
                     }
                 }
             }

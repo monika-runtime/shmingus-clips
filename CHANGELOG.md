@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.10
+
+- Page notices sit above the page content as a full-width strip that starts at the sidebar edge, instead of scrolling with the body.
+- The blocking "This version can no longer upload" banner uses a stronger red fill, a thicker border and a larger marker, so it stands out from the theme the way an urgent notice should.
+
 ## 0.6.9
 
 - Updating no longer leaves the previous AppImage mount server running. The relaunch inherited the AppImage runtime's mount descriptor (fd 1023), which kept every old mount busy so its FUSE server could never unmount. The new build is now started with only stdin, stdout and stderr.
