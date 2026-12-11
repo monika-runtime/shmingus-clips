@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.8
+
+- The update banners put their buttons at the right edge of the banner, instead of leaving a wide gap after them. The layout inside the banner kept its content width, so the flexible text never pushed the buttons across.
+
 ## 0.6.7
 
 - The recommended update banner no longer mentions uploads; only the blocking banner does, and only when the server actually refuses the build.

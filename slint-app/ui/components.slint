@@ -759,6 +759,10 @@ export component Banner inherits Rectangle {
                 : Tokens.accent;
 
     body := HorizontalLayout {
+        // The body has to span the banner: a layout inside a Rectangle keeps
+        // its preferred width otherwise, which left the buttons stranded in
+        // the middle with empty banner to their right.
+        width: 100%;
         padding-top: 14px;
         padding-bottom: 14px;
         padding-left: 16px;
