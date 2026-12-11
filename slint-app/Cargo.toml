@@ -1,0 +1,31 @@
+[package]
+name = "shmingus-slint"
+version = "0.6.0"
+edition = "2024"
+description = "Native Slint interface for Shmingus Clips"
+license-file = "../LICENSE"
+
+[dependencies]
+slint = { version = "1.19", features = ["backend-winit", "renderer-femtovg", "renderer-software", "image-default-formats"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "7"
+chrono = "0.4"
+env_logger = "0.11"
+minisign-verify = "0.2"
+uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+futures-util = "0.3"
+log = "0.4"
+parking_lot = "0.12"
+ashpd = { version = "0.14", features = ["screencast", "global_shortcuts"] }
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+# Tray icon and D-Bus desktop integration. Match the features Slint's own
+# system-tray support already enables; ksni refuses to build with both
+# runtimes at once, so the default `tokio` feature must stay off.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+zbus = "5"
+
+[build-dependencies]
+slint-build = "1.19"

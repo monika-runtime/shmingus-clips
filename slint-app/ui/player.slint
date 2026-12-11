@@ -1,0 +1,611 @@
+// Embedded clip player, shown as a modal card inside the main window.
+// GStreamer decodes in this process and hands frames to `video`; audio goes
+// through the normal sink. No second window and no external process.
+
+import { MenuItemData, MenuSurface, Tokens } from "components.slint";
+
+component IconButton inherits Rectangle {
+    in property <string> icon-text;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    callback clicked;
+
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: touch.has-hover ? Tokens.surface-3 : transparent;
+    border-width: 1px;
+    border-color: touch.has-hover ? Tokens.border-strong : transparent;
+    animate background { duration: 120ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Path {
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: root.icon-text;
+                fill: transparent;
+                stroke: root.danger ? Tokens.danger : root.active ? Tokens.accent : Tokens.text;
+                stroke-width: 1.7px;
+                width: 16px;
+                height: 16px;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component TransportButton inherits Rectangle {
+    in property <bool> playing;
+    callback clicked;
+
+    width: 42px;
+    height: 42px;
+    border-radius: 21px;
+    background: touch.has-hover ? Tokens.accent-strong : Tokens.accent;
+    animate background { duration: 120ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                background: transparent;
+
+                HorizontalLayout {
+                    visible: root.playing;
+                    width: 100%;
+                    height: 100%;
+                    alignment: center;
+                    cross-axis-alignment: center;
+                    spacing: 4px;
+                    VerticalLayout { alignment: center; Rectangle { width: 4px; height: 15px; border-radius: 1px; background: Tokens.accent-ink; } }
+                    VerticalLayout { alignment: center; Rectangle { width: 4px; height: 15px; border-radius: 1px; background: Tokens.accent-ink; } }
+                }
+
+                Path {
+                    visible: !root.playing;
+                    viewbox-width: 24.0;
+                    viewbox-height: 24.0;
+                    commands: "M8 5.5v13l10.5-6.5L8 5.5Z";
+                    fill: Tokens.accent-ink;
+                    width: 18px;
+                    height: 18px;
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component DetailRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    height: 22px;
+    Text {
+        text: root.label;
+        color: Tokens.muted;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.value;
+        color: Tokens.text;
+        font-size: 12px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+}
+
+component SideAction inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-text;
+    in property <bool> danger: false;
+    callback clicked;
+
+    width: 100%;
+    height: 32px;
+    border-radius: 8px;
+    background: side-touch.has-hover ? Tokens.surface-3 : Tokens.surface-2;
+    border-width: 1px;
+    border-color: side-touch.has-hover ? Tokens.border-strong : Tokens.border;
+    animate background { duration: 120ms; easing: ease-in-out; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: start;
+        cross-axis-alignment: center;
+        width: 100%;
+        VerticalLayout {
+            alignment: center;
+            Path {
+                viewbox-width: 24.0;
+                viewbox-height: 24.0;
+                commands: root.icon-text;
+                fill: transparent;
+                stroke: root.danger ? Tokens.danger : Tokens.text;
+                stroke-width: 1.6px;
+                width: 14px;
+                height: 14px;
+            }
+        }
+        Text {
+            text: root.label;
+            color: root.danger ? Tokens.danger : Tokens.text;
+            font-size: 12.5px;
+            vertical-alignment: center;
+        }
+    }
+
+    side-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component TextButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked;
+    width: label-text.preferred-width + 24px;
+    height: 28px;
+    border-radius: 8px;
+    background: root.primary ? (touch.has-hover ? Tokens.accent-strong : Tokens.accent) : (touch.has-hover ? Tokens.surface-3 : Tokens.surface-2);
+    border-width: 1px;
+    border-color: root.primary ? Tokens.accent : Tokens.border;
+    label-text := Text {
+        text: root.label;
+        color: root.primary ? Tokens.accent-ink : Tokens.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlayerView inherits Rectangle {
+    background: Tokens.scrim;
+
+    in property <string> clip-id: "";
+    in property <string> clip-title: "";
+    in property <string> game: "";
+    in property <string> meta: "";
+    in property <string> recorded: "";
+    in property <string> resolution: "";
+    in property <string> size-label: "";
+    in property <string> path: "";
+    in property <float> duration-seconds: 0.0;
+    in property <image> poster;
+    in property <image> video;
+    in property <bool> playing: false;
+    in property <bool> favorite: false;
+    in property <float> progress: 0.0;
+    in property <string> position-label: "0:00";
+    in property <string> duration-label: "0:00";
+    in-out property <string> status: "";
+    in-out property <bool> delete-armed: false;
+    in-out property <bool> trim-mode: false;
+    in-out property <bool> muted: false;
+    in-out property <float> trim-start: 0.0;
+    in-out property <float> trim-end: 1.0;
+
+    callback dismiss-requested;
+    callback toggle-play;
+    callback seek-to(float);
+    callback favorite-toggled;
+    callback delete-requested;
+    callback share-requested;
+    callback reveal-requested;
+    callback rename-requested;
+    callback export-requested;
+    callback trim-requested;
+    callback trim-confirm;
+    callback trim-cancel;
+    callback toggle-mute;
+
+    in-out property <length> menu-x: 0px;
+    in-out property <length> menu-y: 0px;
+    in-out property <[MenuItemData]> player-menu-items: [];
+
+    public function open-player-menu(x: length, y: length) {
+        root.menu-x = x;
+        root.menu-y = y;
+        root.player-menu-items = [
+            { label: root.playing ? "Pause" : "Play", action: "toggle-play", danger: false, divider: false },
+            { label: root.favorite ? "Remove from favorites" : "Add to favorites", action: "favorite", danger: false, divider: true },
+            { label: "Share…", action: "share", danger: false, divider: false },
+            { label: "Reveal file", action: "reveal", danger: false, divider: false },
+            { label: root.delete-armed ? "Confirm delete" : "Delete…", action: "delete", danger: true, divider: true },
+        ];
+        player-popup.show();
+    }
+
+    // Clicking the dimmed backdrop closes the player.
+    backdrop := TouchArea {
+        clicked => { root.dismiss-requested(); }
+    }
+
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 48px, 1088px);
+        height: min(parent.height - 48px, 580px);
+        border-radius: 16px;
+        background: Tokens.surface;
+        border-width: 1px;
+        border-color: Tokens.border;
+        clip: true;
+
+        VerticalLayout {
+            padding-top: 20px;
+            padding-bottom: 18px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 14px;
+
+            // Header
+            HorizontalLayout {
+                height: 30px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    text: root.clip-title;
+                    color: Tokens.text;
+                    font-size: 18px;
+                    font-weight: 650;
+                    letter-spacing: -0.3px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    icon-text: "M12 20s-7-4.35-7-9.2A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.8C19 15.65 12 20 12 20Z";
+                    active: root.favorite;
+                    clicked => { root.favorite-toggled(); }
+                }
+                IconButton {
+                    icon-text: "M6 6l12 12M18 6L6 18";
+                    clicked => { root.dismiss-requested(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 18px;
+                vertical-stretch: 1;
+
+                // Video + transport
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 12px;
+                        background: Tokens.video-bg;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        clip: true;
+
+                        Image {
+                            source: root.poster;
+                            visible: root.video.width == 0;
+                            image-fit: contain;
+                            width: 100%;
+                            height: 100%;
+                        }
+                        Image {
+                            source: root.video;
+                            image-fit: contain;
+                            width: 100%;
+                            height: 100%;
+                        }
+
+                        video-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            pointer-event(event) => {
+                                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                    root.open-player-menu(
+                                        self.absolute-position.x + self.mouse-x,
+                                        self.absolute-position.y + self.mouse-y,
+                                    );
+                                    return EventResult.accept;
+                                }
+                                return EventResult.reject;
+                            }
+                            clicked => { root.toggle-play(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 42px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+
+                        IconButton {
+                            icon-text: "M11 7l-5 5 5 5 M6 12h7a5 5 0 0 1 0 10";
+                            clicked => {
+                                if (root.duration-seconds > 0) {
+                                    root.seek-to(Math.max(0.0, root.progress - 15.0 / root.duration-seconds));
+                                }
+                            }
+                        }
+                        TransportButton {
+                            playing: root.playing;
+                            clicked => { root.toggle-play(); }
+                        }
+                        IconButton {
+                            icon-text: "M13 7l5 5-5 5 M18 12h-7a5 5 0 0 0 0 10";
+                            clicked => {
+                                if (root.duration-seconds > 0) {
+                                    root.seek-to(Math.min(1.0, root.progress + 15.0 / root.duration-seconds));
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.position-label;
+                            color: Tokens.text;
+                            font-family: "monospace";
+                            font-size: 11.5px;
+                            width: 46px;
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                        }
+                        seek-track := Rectangle {
+                            horizontal-stretch: 1;
+                            height: 20px;
+
+                            Rectangle { x: 0px; y: 8px; width: parent.width; height: 4px; border-radius: 2px; background: Tokens.surface-3; }
+                            Rectangle {
+                                visible: !root.trim-mode;
+                                x: 0px;
+                                y: 8px;
+                                width: parent.width * root.progress;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Tokens.accent;
+                            }
+                            Rectangle {
+                                visible: !root.trim-mode;
+                                x: (parent.width - 12px) * root.progress;
+                                y: 4px;
+                                width: 12px;
+                                height: 12px;
+                                border-radius: 6px;
+                                background: Tokens.accent;
+                                border-width: 2px;
+                                border-color: Tokens.surface;
+                            }
+                            if root.trim-mode : Rectangle {
+                                x: parent.width * Math.min(Math.max(root.progress, root.trim-start), root.trim-end) - 1px;
+                                y: 2px;
+                                width: 2px;
+                                height: 16px;
+                                background: Tokens.text;
+                            }
+                            if root.trim-mode : Rectangle {
+                                x: parent.width * root.trim-start;
+                                y: 8px;
+                                width: parent.width * (root.trim-end - root.trim-start);
+                                height: 4px;
+                                background: Tokens.accent;
+                            }
+                            seek-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if (self.width > 0px) {
+                                        root.seek-to(Math.max(0.0, Math.min(1.0, self.mouse-x / self.width)));
+                                    }
+                                }
+                                moved => {
+                                    if (self.pressed && self.width > 0px) {
+                                        root.seek-to(Math.max(0.0, Math.min(1.0, self.mouse-x / self.width)));
+                                    }
+                                }
+                            }
+                            if root.trim-mode : Rectangle {
+                                x: parent.width * root.trim-start - 10px;
+                                y: 0px;
+                                width: 20px;
+                                height: 20px;
+                                background: transparent;
+                                Rectangle {
+                                    x: 6px;
+                                    y: 2px;
+                                    width: 8px;
+                                    height: 16px;
+                                    border-radius: 3px;
+                                    background: Tokens.accent;
+                                    border-width: 2px;
+                                    border-color: Tokens.surface;
+                                }
+                                start-trim-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    moved => {
+                                        if (self.pressed) {
+                                            let absolute = self.absolute-position.x + self.mouse-x;
+                                            let fraction = (absolute - seek-track.absolute-position.x) / seek-track.width;
+                                            root.trim-start = Math.max(0.0, Math.min(fraction, root.trim-end - 0.02));
+                                        }
+                                    }
+                                }
+                            }
+                            if root.trim-mode : Rectangle {
+                                x: parent.width * root.trim-end - 10px;
+                                y: 0px;
+                                width: 20px;
+                                height: 20px;
+                                background: transparent;
+                                Rectangle {
+                                    x: 6px;
+                                    y: 2px;
+                                    width: 8px;
+                                    height: 16px;
+                                    border-radius: 3px;
+                                    background: Tokens.accent;
+                                    border-width: 2px;
+                                    border-color: Tokens.surface;
+                                }
+                                end-trim-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    moved => {
+                                        if (self.pressed) {
+                                            let absolute = self.absolute-position.x + self.mouse-x;
+                                            let fraction = (absolute - seek-track.absolute-position.x) / seek-track.width;
+                                            root.trim-end = Math.min(1.0, Math.max(fraction, root.trim-start + 0.02));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.duration-label;
+                            color: Tokens.muted;
+                            font-family: "monospace";
+                            font-size: 11.5px;
+                            width: 46px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        IconButton {
+                            icon-text: root.muted
+                                ? "M4 9h4l5-4v14l-5-4H4Z M17 9l4 6 M21 9l-4 6"
+                                : "M4 9h4l5-4v14l-5-4H4Z M16 9h5 M16 15h5";
+                            active: root.muted;
+                            clicked => { root.toggle-mute(); }
+                        }
+                        if root.trim-mode : TextButton {
+                            label: "Cancel";
+                            clicked => { root.trim-cancel(); }
+                        }
+                        if root.trim-mode : TextButton {
+                            label: "OK";
+                            primary: true;
+                            clicked => { root.trim-confirm(); }
+                        }
+                    }
+                }
+
+                // Details and actions
+                VerticalLayout {
+                    width: 250px;
+                    spacing: 6px;
+                    alignment: start;
+
+                    DetailRow { label: "Game"; value: root.game; }
+                    DetailRow { label: "Recorded"; value: root.recorded; }
+                    DetailRow { label: "Duration"; value: root.duration-label; }
+                    DetailRow { label: "Resolution"; value: root.resolution; }
+                    DetailRow { label: "Size"; value: root.size-label; }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Tokens.border;
+                    }
+
+                    SideAction {
+                        label: "Trim clip";
+                        icon-text: "M6 4v16M18 4v16M6 8h5a4 4 0 0 1 0 8H6M18 8h-5a4 4 0 0 0 0 8h5";
+                        clicked => { root.trim-requested(); }
+                    }
+                    SideAction {
+                        label: "Export";
+                        icon-text: "M12 4v11 M8 11l4 4 4-4 M5 19h14";
+                        clicked => { root.export-requested(); }
+                    }
+                    SideAction {
+                        label: "Manage share";
+                        icon-text: "M12 16V4m0 0 4 4m-4-4-4 4M5 15v5h14v-5";
+                        clicked => { root.share-requested(); }
+                    }
+                    SideAction {
+                        label: "Reveal file";
+                        icon-text: "M4 6h6l2 2h8v11H4Z";
+                        clicked => { root.reveal-requested(); }
+                    }
+                    SideAction {
+                        label: "Rename";
+                        icon-text: "M4 20h4L19 9l-4-4L4 16v4Z";
+                        clicked => { root.rename-requested(); }
+                    }
+                    SideAction {
+                        label: root.delete-armed ? "Confirm delete" : "Delete";
+                        icon-text: "M5 7h14M10 7V5h4v2m-8 0 1 13h10l1-13";
+                        danger: true;
+                        clicked => {
+                            if (root.delete-armed) {
+                                root.delete-requested();
+                            } else {
+                                root.delete-armed = true;
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: root.path;
+                        color: Tokens.faint;
+                        font-family: "monospace";
+                        font-size: 10.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Text {
+                visible: root.status != "";
+                text: root.status;
+                color: Tokens.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    player-popup := PopupWindow {
+        x: max(8px, min(root.menu-x, root.width - 240px));
+        y: max(8px, min(root.menu-y, root.height - (root.player-menu-items.length * 34px + 20px)));
+        width: 232px;
+        height: root.player-menu-items.length * 34px + 12px;
+        close-policy: close-on-click-outside;
+
+        MenuSurface {
+            width: 100%;
+            height: 100%;
+            items: root.player-menu-items;
+            chosen(action) => {
+                player-popup.close();
+                if (action == "toggle-play") { root.toggle-play(); }
+                else if (action == "favorite") { root.favorite-toggled(); }
+                else if (action == "share") { root.share-requested(); }
+                else if (action == "reveal") { root.reveal-requested(); }
+                else if (action == "delete") {
+                    if (root.delete-armed) { root.delete-requested(); }
+                    else { root.delete_armed = true; }
+                }
+            }
+        }
+    }
+}

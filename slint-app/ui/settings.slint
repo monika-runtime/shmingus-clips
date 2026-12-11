@@ -31,7 +31,7 @@ import {
     Toggle,
     Tokens,
 } from "components.slint";
-import { DiagnosticsPanel, DiagnosticRow } from "settings-diagnostics.slint";
+import { DiagnosticsPanel, DiagnosticRow, SelfTestRow } from "settings-diagnostics.slint";
 import { ShareItem, SharingPanel } from "settings-sharing.slint";
 
 component SettingsNavItem inherits Rectangle {
@@ -159,10 +159,17 @@ export component SettingsScreen inherits Rectangle {
     in property <[DiagnosticRow]> diagnostic-checks;
     in property <string> diagnostics-status;
     in property <bool> diagnostics-failed;
+    in property <bool> self-test-busy;
+    in property <bool> self-test-ran;
+    in property <bool> self-test-ok;
+    in property <string> self-test-error;
+    in property <[SelfTestRow]> self-test-steps;
+    in property <[string]> self-test-artifacts;
     in property <string> update-status;
     in property <bool> update-failed;
     in property <bool> update-checked;
     in property <bool> update-available;
+    in property <string> update-version: "";
     in property <bool> update-busy;
     in property <string> monitor;
     in property <string> buffer-label;
@@ -172,7 +179,11 @@ export component SettingsScreen inherits Rectangle {
     in-out property <string> save-dir-text: "";
     in-out property <string> share-url;
     in property <string> account-name;
+    /// The Authentik profile picture.
+    in property <image> avatar;
     in property <bool> signed-in;
+    in property <bool> share-test-busy;
+    in property <string> share-test-status;
     in property <bool> busy;
     in property <string> message;
     in property <[ShareItem]> shares;
@@ -213,6 +224,9 @@ export component SettingsScreen inherits Rectangle {
     in-out property <bool> mic-auto-gain: false;
     in-out property <bool> start-buffer-on-launch: false;
     in property <[CustomGameEntry]> custom-games: [];
+    /// Running processes offered as custom games, refreshed when the picker opens.
+    in property <[string]> running-processes: [];
+    in-out property <string> process-search: "";
     in property <[string]> save-hotkey-keys: ["Alt", "C"];
     in property <[string]> toggle-hotkey-keys: ["Ctrl", "Alt", "B"];
     in property <[string]> mic-hotkey-keys: ["Ctrl", "Alt", "M"];
@@ -246,9 +260,11 @@ export component SettingsScreen inherits Rectangle {
     callback sign-out;
     callback refresh-shares;
     callback remove-share(string);
+    callback test-server;
     callback check-updates;
     callback install-update;
     callback copy-report;
+    callback run-self-test;
     callback auto-detect-changed(bool);
     callback start-on-game-changed(bool);
     callback save-on-exit-changed(bool);
@@ -269,6 +285,15 @@ export component SettingsScreen inherits Rectangle {
     callback custom-game-process-edited(int, string);
     callback custom-game-name-edited(int, string);
     callback custom-game-added;
+    callback custom-game-add-process(string);
+    callback refresh-processes;
+    callback filter-processes(string);
+
+    public function open-process-picker() {
+        root.process-search = "";
+        root.refresh-processes();
+        process-popup.show();
+    }
     callback custom-game-removed(int);
 
     init => {
@@ -305,16 +330,6 @@ export component SettingsScreen inherits Rectangle {
             show-status: false;
             status: "";
             live: false;
-        }
-
-        HorizontalLayout {
-            height: 30px;
-            Rectangle { horizontal-stretch: 1; }
-            CardButton {
-                label: "Reset to defaults";
-                height: 30px;
-                clicked => { root.reset-settings(); }
-            }
         }
 
         HorizontalLayout {
@@ -467,6 +482,30 @@ export component SettingsScreen inherits Rectangle {
                             value-label: "\{round(root.bitrate-mbps)} Mbps";
                             changed(value) => { root.bitrate-changed(value); }
                         }
+                        Field {
+                            label: "Maximum width";
+                            hint: "Downscales wide captures to keep files small. Full resolution keeps every pixel.";
+                            SegmentedPair {
+                                first: "Full";
+                                second: "1280";
+                                third: "1920";
+                                fourth: "2560";
+                                fifth: "3840";
+                                active: root.max-width-preset;
+                                selected(index) => { root.max-width-selected(index); }
+                            }
+                        }
+                        Field {
+                            label: "Encoding";
+                            hint: "Auto uses NVIDIA hardware when it is available and falls back to x264.";
+                            SegmentedPair {
+                                first: "Auto";
+                                second: "NVENC";
+                                third: "x264";
+                                active: root.encoder-preset;
+                                selected(index) => { root.encoder-selected(index); }
+                            }
+                        }
                     }
 
                     if root.section == 0 : Panel {
@@ -607,11 +646,25 @@ export component SettingsScreen inherits Rectangle {
                                     clicked => { root.custom-game-removed(i); }
                                 }
                             }
+                            Field {
+                                label: "Add from what is running";
+                                hint: "Pick the program you play the game in; its process name is all detection needs.";
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 32px;
+                                    CardButton {
+                                        label: "Choose a running program";
+                                        icon-text: "M4 6h16 M4 12h16 M4 18h10";
+                                        height: 32px;
+                                        clicked => { root.open-process-picker(); }
+                                    }
+                                }
+                            }
                             HorizontalLayout {
                                 spacing: 8px;
                                 height: 32px;
                                 CardButton {
-                                    label: "Add game";
+                                    label: "Add game manually";
                                     icon-text: "M12 5v14 M5 12h14";
                                     height: 32px;
                                     clicked => { root.custom-game-added(); }
@@ -717,6 +770,8 @@ export component SettingsScreen inherits Rectangle {
                                 background: Tokens.surface-3;
                                 clip: true;
                                 Rectangle {
+                                    x: 0px;
+                                    y: 0px;
                                     width: parent.width * root.mic-fill;
                                     height: 100%;
                                     border-radius: 5px;
@@ -732,7 +787,7 @@ export component SettingsScreen inherits Rectangle {
                                         ? "No microphone signal. Check the system input volume and the device above."
                                         : (root.mic-peak-db < -40.0
                                             ? "Very quiet. Raise the system input volume, or the microphone volume above."
-                                            : "Speak normally; the bar should reach the middle."));
+                                            : "Speak normally; the bar should move with your voice."));
                                 color: Tokens.faint;
                                 font-size: 11px;
                                 wrap: word-wrap;
@@ -780,7 +835,6 @@ export component SettingsScreen inherits Rectangle {
                                     alignment: center;
                                     HotkeyKeys { keys: root.save-hotkey-keys; }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                                 CardButton {
                                     label: "Change";
                                     clicked => { root.change-hotkey(0); }
@@ -797,7 +851,6 @@ export component SettingsScreen inherits Rectangle {
                                     alignment: center;
                                     HotkeyKeys { keys: root.toggle-hotkey-keys; }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                                 CardButton {
                                     label: "Change";
                                     clicked => { root.change-hotkey(1); }
@@ -814,7 +867,6 @@ export component SettingsScreen inherits Rectangle {
                                     alignment: center;
                                     HotkeyKeys { keys: root.mic-hotkey-keys; }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                                 CardButton {
                                     label: "Change";
                                     clicked => { root.change-hotkey(2); }
@@ -863,36 +915,16 @@ export component SettingsScreen inherits Rectangle {
                                 }
                             }
                         }
-                        Field {
-                            label: "Maximum width";
-                            hint: "Downscales wide captures to keep files small. Full resolution keeps every pixel.";
-                            SegmentedPair {
-                                first: "Full";
-                                second: "1280";
-                                third: "1920";
-                                fourth: "2560";
-                                fifth: "3840";
-                                active: root.max-width-preset;
-                                selected(index) => { root.max-width-selected(index); }
-                            }
-                        }
-                        Field {
-                            label: "Encoding";
-                            hint: "Auto uses NVIDIA hardware when it is available and falls back to x264.";
-                            SegmentedPair {
-                                first: "Auto";
-                                second: "NVENC";
-                                third: "x264";
-                                active: root.encoder-preset;
-                                selected(index) => { root.encoder-selected(index); }
-                            }
-                        }
                     }
 
                     if root.section == 4 : SharingPanel {
                         horizontal-stretch: 1;
+                        test-busy: root.share-test-busy;
+                        test-status: root.share-test-status;
+                        test-server => { root.test-server(); }
                         share-url: root.share-url;
                         account-name: root.account-name;
+                        avatar: root.avatar;
                         signed-in: root.signed-in;
                         busy: root.busy;
                         message: root.message;
@@ -914,7 +946,7 @@ export component SettingsScreen inherits Rectangle {
                         HorizontalLayout {
                             spacing: 10px;
                             height: 44px;
-                            ThemeCard { index: 0; label: "Lime"; swatch: #c6ff4a; selected(index) => { root.theme-changed(index); } }
+                            ThemeCard { index: 0; label: "Lime"; swatch: #b8f04a; selected(index) => { root.theme-changed(index); } }
                             ThemeCard { index: 1; label: "Violet"; swatch: #c9a6ff; selected(index) => { root.theme-changed(index); } }
                             ThemeCard { index: 2; label: "Cyan lab"; swatch: #5ee7ff; selected(index) => { root.theme-changed(index); } }
                             ThemeCard { index: 3; label: "Amber tape"; swatch: #ffb84d; selected(index) => { root.theme-changed(index); } }
@@ -987,6 +1019,16 @@ export component SettingsScreen inherits Rectangle {
                         }
                     }
 
+                    if root.section == 5 : HorizontalLayout {
+                        height: 30px;
+                        Rectangle { horizontal-stretch: 1; }
+                        CardButton {
+                            label: "Reset to defaults";
+                            height: 30px;
+                            clicked => { root.reset-settings(); }
+                        }
+                    }
+
                     if root.section == 6 : Panel {
                         horizontal-stretch: 1;
                         title: "Updates";
@@ -994,9 +1036,57 @@ export component SettingsScreen inherits Rectangle {
                         Field {
                             label: "Installed version";
                             hint: "Releases are signed and published from the project's GitHub workflow.";
-                            Text {
-                                text: root.version;
-                                font-size: 13px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                height: 38px;
+                                alignment: start;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: current-version.preferred-width + 24px;
+                                    height: 34px;
+                                    border-radius: 9px;
+                                    background: Tokens.surface-2;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    current-version := Text {
+                                        text: root.version;
+                                        color: Tokens.text;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: 100%;
+                                        height: 100%;
+                                    }
+                                }
+                                if root.update-available : Path {
+                                    width: 20px;
+                                    height: 20px;
+                                    viewbox-width: 24.0;
+                                    viewbox-height: 24.0;
+                                    commands: "M4 12h15 M14 7l5 5-5 5";
+                                    fill: transparent;
+                                    stroke: Tokens.muted;
+                                    stroke-width: 1.8px;
+                                }
+                                if root.update-available : Rectangle {
+                                    width: next-version.preferred-width + 24px;
+                                    height: 34px;
+                                    border-radius: 9px;
+                                    background: Tokens.accent-soft;
+                                    border-width: 1px;
+                                    border-color: Tokens.accent;
+                                    next-version := Text {
+                                        text: root.update-version;
+                                        color: Tokens.accent;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: 100%;
+                                        height: 100%;
+                                    }
+                                }
                             }
                         }
                         HorizontalLayout {
@@ -1032,6 +1122,130 @@ export component SettingsScreen inherits Rectangle {
                         copy-status: root.diagnostics-status;
                         copy-failed: root.diagnostics-failed;
                         copy-report => { root.copy-report(); }
+                        self-test-busy: root.self-test-busy;
+                        self-test-ran: root.self-test-ran;
+                        self-test-ok: root.self-test-ok;
+                        self-test-error: root.self-test-error;
+                        self-test-steps: root.self-test-steps;
+                        self-test-artifacts: root.self-test-artifacts;
+                        run-self-test => { root.run-self-test(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // A searchable list of running programs. A dropdown with every process on
+    // the machine is unusable, and it could not add an entry reliably.
+    process-popup := PopupWindow {
+        // Full-window popup so the page behind it dims while the picker is
+        // open. Slint has no backdrop blur, so the scrim is what separates the
+        // picker from the page it sits on.
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.45);
+
+            scrim-touch := TouchArea {
+                clicked => {
+                    process-popup.close();
+                    root.process-search = "";
+                }
+            }
+
+            Rectangle {
+                x: (parent.width - 380px) / 2;
+                y: (parent.height - 400px) / 2;
+                width: 380px;
+                height: 400px;
+                background: Tokens.surface;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Tokens.border-strong;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 6px;
+                drop-shadow-color: rgba(0, 0, 0, 0.45);
+                clip: true;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        height: 28px;
+                        Text {
+                            text: "Add a running program";
+                            color: Tokens.text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        CardButton {
+                            label: "Close";
+                            ghost: true;
+                            height: 26px;
+                            clicked => {
+                                process-popup.close();
+                                root.process-search = "";
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 9px;
+                        background: Tokens.bg-soft;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        LineEdit {
+                            width: 100%;
+                            height: 100%;
+                            text <=> root.process-search;
+                            placeholder-text: "Search running programs";
+                            font-size: 13px;
+                            edited(text) => {
+                                root.process-search = text;
+                                root.filter-processes(text);
+                            }
+                        }
+                    }
+                    if root.running-processes.length == 0 : Text {
+                        text: "Nothing running matches.";
+                        color: Tokens.faint;
+                        font-size: 12px;
+                    }
+                    ScrollView {
+                        VerticalLayout {
+                            spacing: 2px;
+                            for process in root.running-processes : Rectangle {
+                                height: 30px;
+                                border-radius: 7px;
+                                background: pick-touch.has-hover ? Tokens.surface-2 : transparent;
+                                Text {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: 100%;
+                                    text: process;
+                                    color: Tokens.text;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                pick-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.custom-game-add-process(process);
+                                        process-popup.close();
+                                        root.process-search = "";
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

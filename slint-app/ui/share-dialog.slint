@@ -1,0 +1,273 @@
+import { Tokens } from "components.slint";
+
+component FieldLabel inherits Text {
+    color: Tokens.muted;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    height: 16px;
+}
+
+component CopyField inherits Rectangle {
+    in property <string> text;
+    height: 32px;
+    border-radius: 8px;
+    background: Tokens.surface-2;
+    border-width: 1px;
+    border-color: Tokens.border;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.text;
+            color: Tokens.text;
+            font-family: "monospace";
+            font-size: 12.5px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export component ShareDialog inherits Rectangle {
+    background: Tokens.scrim;
+    in property <string> clip-title: "";
+    in property <string> url: "";
+    in property <string> embed: "";
+    in property <string> status: "";
+    in property <bool> busy: false;
+    in-out property <float> pulse: 0.0;
+
+    pulse-timer := Timer {
+        interval: 16ms;
+        running: root.busy;
+        triggered => {
+            root.pulse = Math.mod(root.pulse + 0.02, 1.0);
+        }
+    }
+
+    callback close-requested;
+    callback copy(string);
+    callback open-browser;
+    callback remove;
+    callback cancel-upload;
+
+    // Click outside to close.
+    outside := TouchArea {
+        clicked => { root.close-requested(); }
+    }
+
+    card := Rectangle {
+        width: min(parent.width - 48px, 640px);
+        height: 286px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 14px;
+        background: Tokens.surface;
+        border-width: 1px;
+        border-color: Tokens.border;
+
+        // Swallow clicks on the card so they do not reach the backdrop.
+        card-touch := TouchArea { }
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            alignment: start;
+
+            FieldLabel { text: "SHARE LINK"; }
+            Text {
+                text: root.clip-title;
+                color: Tokens.text;
+                font-size: 19px;
+                font-weight: 700;
+            }
+            Text {
+                text: "Uploaded with your Shmingus account. Anyone with this link can watch the clip until you remove it - no sign-in needed to view.";
+                color: Tokens.muted;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+
+            FieldLabel { text: "LINK"; }
+            HorizontalLayout {
+                spacing: 8px;
+                height: 32px;
+                CopyField {
+                    text: root.url;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: copy-link-label.preferred-width + 22px;
+                    height: 32px;
+                    border-radius: 8px;
+                    background: link-touch.has-hover ? Tokens.surface-3 : Tokens.surface-2;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        copy-link-label := Text {
+                            text: "Copy";
+                            color: Tokens.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    link-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.copy(root.url); }
+                    }
+                }
+                Rectangle {
+                    width: open-label.preferred-width + 22px;
+                    height: 32px;
+                    border-radius: 8px;
+                    background: open-touch.has-hover ? Tokens.surface-3 : Tokens.surface-2;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    open-label := Text {
+                        text: "Open in browser";
+                        color: Tokens.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    open-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-browser(); }
+                    }
+                }
+            }
+            if root.busy : Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Tokens.surface-3;
+                Rectangle {
+                    width: parent.width * 0.3;
+                    x: (parent.width - self.width) * root.pulse;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Tokens.accent;
+                }
+            }
+            Text {
+                text: "Paste it into Discord and it becomes a rich embed with the clip's preview.";
+                color: Tokens.muted;
+                font-size: 12px;
+            }
+
+            Text {
+                visible: root.status != "";
+                text: root.status;
+                color: root.status == "Copied." ? Tokens.success : Tokens.muted;
+                font-size: 11.5px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                height: 30px;
+                spacing: 8px;
+                Rectangle {
+                    visible: !root.busy;
+                    width: 152px;
+                    height: 30px;
+                    border-radius: 8px;
+                    background: remove-touch.has-hover ? Tokens.surface-3 : transparent;
+                    border-width: 1px;
+                    border-color: remove-touch.has-hover ? Tokens.border-strong : transparent;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 7px;
+                        VerticalLayout {
+                            alignment: center;
+                            Path {
+                                viewbox-width: 24.0;
+                                viewbox-height: 24.0;
+                                commands: "M5 7h14M10 7V5h4v2m-8 0 1 13h10l1-13";
+                                fill: transparent;
+                                stroke: Tokens.danger;
+                                stroke-width: 1.6px;
+                                width: 14px;
+                                height: 14px;
+                            }
+                        }
+                        remove-label := Text {
+                            text: "Remove from server";
+                            color: Tokens.danger;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    remove-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.remove(); }
+                    }
+                }
+                Rectangle {
+                    visible: root.busy;
+                    width: 152px;
+                    height: 30px;
+                    border-radius: 8px;
+                    background: cancel-touch.has-hover ? Tokens.surface-3 : transparent;
+                    border-width: 1px;
+                    border-color: cancel-touch.has-hover ? Tokens.border-strong : transparent;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 7px;
+                        VerticalLayout {
+                            alignment: center;
+                            Path {
+                                viewbox-width: 24.0;
+                                viewbox-height: 24.0;
+                                commands: "M6 6l12 12M18 6L6 18";
+                                fill: transparent;
+                                stroke: Tokens.danger;
+                                stroke-width: 1.6px;
+                                width: 14px;
+                                height: 14px;
+                            }
+                        }
+                        cancel-label := Text {
+                            text: "Cancel upload";
+                            color: Tokens.danger;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    cancel-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.cancel-upload(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: close-label.preferred-width + 26px;
+                    height: 30px;
+                    border-radius: 8px;
+                    background: close-touch.has-hover ? Tokens.surface-3 : Tokens.surface-2;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    close-label := Text {
+                        text: "Close";
+                        color: Tokens.text;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    close-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.close-requested(); }
+                    }
+                }
+            }
+        }
+    }
+}

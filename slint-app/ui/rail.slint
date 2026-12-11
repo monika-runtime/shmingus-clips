@@ -1,0 +1,103 @@
+import { Brand, NavItem, Tokens } from "components.slint";
+
+export component Rail inherits Rectangle {
+    in property <int> route: 0;
+    in property <string> version: "v0.5.14";
+    callback navigate(int);
+    callback open-diagnostics;
+
+    width: 80px;
+    height: 100%;
+    background: Tokens.bg-soft;
+
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        height: 100%;
+        background: Tokens.border;
+    }
+
+    VerticalLayout {
+        height: 100%;
+        padding-top: 16px;
+        padding-bottom: 16px;
+        padding-left: 2px;
+        padding-right: 2px;
+        spacing: 6px;
+        alignment: space-between;
+
+        VerticalLayout {
+            spacing: 6px;
+            alignment: start;
+            Brand {
+                active: root.route == 0;
+                clicked => { root.navigate(0); }
+            }
+            NavItem {
+                // Lucide "library": a bookshelf of four books of different
+                // heights, one leaning against the rest.
+                icon-text: "M16 6l4 14 M12 6v14 M8 8v12 M4 4v16";
+                label: "Library";
+                active: root.route == 1;
+                clicked => { root.navigate(1); }
+            }
+            NavItem {
+                // Lucide "settings" gear.
+                icon-text: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6";
+                label: "Settings";
+                active: root.route == 2;
+                clicked => { root.navigate(2); }
+            }
+        }
+
+        VerticalLayout {
+            width: parent.width;
+            spacing: 10px;
+            alignment: end;
+            HorizontalLayout {
+                width: parent.width;
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: report-touch.has-hover ? Tokens.border-strong : Tokens.border;
+                    background: report-touch.has-hover ? Tokens.surface-2 : Tokens.surface;
+                    animate background { duration: 120ms; easing: ease-in-out; }
+                    animate border-color { duration: 120ms; easing: ease-in-out; }
+                    Path {
+                        viewbox-width: 24.0;
+                        viewbox-height: 24.0;
+                        commands: "M8 9a4 4 0 0 1 8 0v5a4 4 0 0 1-8 0Z M8 11H4 M8 14H4 M20 11h-4 M20 14h-4 M9 5L7 3 M15 5l2-2";
+                        fill: transparent;
+                        stroke: Tokens.muted;
+                        stroke-width: 1.5px;
+                        x: 6px;
+                        y: 6px;
+                        width: 16px;
+                        height: 16px;
+                    }
+                    report-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.open-diagnostics();
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Report";
+                color: Tokens.muted;
+                font-size: 9.5px;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.version;
+                color: Tokens.faint;
+                font-size: 9.5px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

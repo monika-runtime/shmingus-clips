@@ -268,6 +268,22 @@ pub fn persist_mic_enabled(enabled: bool) {
     });
 }
 
+/// Write the desktop audio switch, keeping every other field.
+pub fn persist_desktop_enabled(enabled: bool) {
+    let _ = update(&settings_path(), move |root| {
+        let audio = root
+            .entry("audio".to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !audio.is_object() {
+            *audio = Value::Object(Map::new());
+        }
+        audio
+            .as_object_mut()
+            .expect("audio is an object")
+            .insert("desktopEnabled".to_owned(), json!(enabled));
+    });
+}
+
 /// Read-modify-write the settings document, replacing it atomically and keeping
 /// every field the caller did not touch.
 fn update(path: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> io::Result<()> {

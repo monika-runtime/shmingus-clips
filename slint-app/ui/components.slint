@@ -57,29 +57,29 @@ export global Tokens {
     // 0 lime, 1 violet, 2 cyan, 3 amber. Everything below follows the picker.
     in-out property <int> theme: 0;
 
-    out property <color> bg: theme == 1 ? #0b0910 : theme == 2 ? #060b0e : theme == 3 ? #0c0a08 : #0b0d10;
-    out property <color> bg-soft: theme == 1 ? #0f0c16 : theme == 2 ? #091116 : theme == 3 ? #100d0a : #0e1116;
-    out property <color> surface: theme == 1 ? #17121f : theme == 2 ? #0f181e : theme == 3 ? #1a1510 : #151a20;
-    out property <color> surface-2: theme == 1 ? #1e1829 : theme == 2 ? #14212a : theme == 3 ? #221b14 : #1a2028;
-    out property <color> surface-3: theme == 1 ? #332d3e : theme == 2 ? #29363f : theme == 3 ? #373028 : #222a33;
-    out property <color> border: theme == 1 ? #2b2338 : theme == 2 ? #1e2f3a : theme == 3 ? #2e251b : #232a32;
-    out property <color> border-strong: theme == 1 ? #3a304b : theme == 2 ? #2a4050 : theme == 3 ? #3d3224 : #313b46;
-    out property <color> text: theme == 1 ? #f1ebfa : theme == 2 ? #e6f5fa : theme == 3 ? #f4ece1 : #ecf1f5;
-    out property <color> muted: theme == 1 ? #b0a3c2 : theme == 2 ? #9bb3bf : theme == 3 ? #b3a392 : #98a5b1;
-    out property <color> faint: theme == 1 ? #7c708d : theme == 2 ? #6b8492 : theme == 3 ? #7d7060 : #69757f;
-    out property <color> accent: theme == 1 ? #c9a6ff : theme == 2 ? #5ee7ff : theme == 3 ? #ffb84d : #c6ff4a;
-    out property <color> accent-strong: theme == 1 ? #b58bff : theme == 2 ? #3ad4ef : theme == 3 ? #ffa726 : #b6f52e;
-    out property <color> accent-soft: theme == 1 ? rgba(201, 166, 255, 0.12) : theme == 2 ? rgba(94, 231, 255, 0.12) : theme == 3 ? rgba(255, 184, 77, 0.12) : rgba(198, 255, 74, 0.12);
-    out property <color> accent-ink: theme == 1 ? #160b26 : theme == 2 ? #04141a : theme == 3 ? #1c1205 : #111704;
+    out property <color> bg: theme == 1 ? #0b0910 : theme == 2 ? #060b0e : theme == 3 ? #0c0a08 : #080b07;
+    out property <color> bg-soft: theme == 1 ? #0f0c16 : theme == 2 ? #091116 : theme == 3 ? #100d0a : #0c100a;
+    out property <color> surface: theme == 1 ? #17121f : theme == 2 ? #0f181e : theme == 3 ? #1a1510 : #131810;
+    out property <color> surface-2: theme == 1 ? #1e1829 : theme == 2 ? #14212a : theme == 3 ? #221b14 : #1a2016;
+    out property <color> surface-3: theme == 1 ? #332d3e : theme == 2 ? #29363f : theme == 3 ? #373028 : #2c3626;
+    out property <color> border: theme == 1 ? #2b2338 : theme == 2 ? #1e2f3a : theme == 3 ? #2e251b : #232c1e;
+    out property <color> border-strong: theme == 1 ? #3a304b : theme == 2 ? #2a4050 : theme == 3 ? #3d3224 : #33402b;
+    out property <color> text: theme == 1 ? #f1ebfa : theme == 2 ? #e6f5fa : theme == 3 ? #f4ece1 : #eff5e8;
+    out property <color> muted: theme == 1 ? #b0a3c2 : theme == 2 ? #9bb3bf : theme == 3 ? #b3a392 : #adbba0;
+    out property <color> faint: theme == 1 ? #7c708d : theme == 2 ? #6b8492 : theme == 3 ? #7d7060 : #79866d;
+    out property <color> accent: theme == 1 ? #c9a6ff : theme == 2 ? #5ee7ff : theme == 3 ? #ffb84d : #b8f04a;
+    out property <color> accent-strong: theme == 1 ? #b58bff : theme == 2 ? #3ad4ef : theme == 3 ? #ffa726 : #a4e02f;
+    out property <color> accent-soft: theme == 1 ? rgba(201, 166, 255, 0.12) : theme == 2 ? rgba(94, 231, 255, 0.12) : theme == 3 ? rgba(255, 184, 77, 0.12) : rgba(184, 240, 74, 0.12);
+    out property <color> accent-ink: theme == 1 ? #160b26 : theme == 2 ? #04141a : theme == 3 ? #1c1205 : #101705;
     out property <color> info: #7fb4ff;
     out property <color> warn: #ff8a3d;
     out property <color> danger: #ff6b6b;
     out property <color> success: #8ce99a;
     // The player: a near-black stage behind the video and a translucent
     // scrim for the overlay controls and badges drawn on top of it.
-    out property <color> video-bg: theme == 1 ? #05040a : theme == 2 ? #03070a : theme == 3 ? #0a0704 : #05070a;
-    out property <color> scrim: theme == 1 ? rgba(5, 4, 10, 0.62) : theme == 2 ? rgba(3, 7, 10, 0.62) : theme == 3 ? rgba(10, 7, 4, 0.62) : rgba(5, 7, 10, 0.62);
-    out property <color> scrim-soft: theme == 1 ? rgba(5, 4, 10, 0.45) : theme == 2 ? rgba(3, 7, 10, 0.45) : theme == 3 ? rgba(10, 7, 4, 0.45) : rgba(5, 7, 10, 0.45);
+    out property <color> video-bg: theme == 1 ? #05040a : theme == 2 ? #03070a : theme == 3 ? #0a0704 : #040704;
+    out property <color> scrim: theme == 1 ? rgba(5, 4, 10, 0.62) : theme == 2 ? rgba(3, 7, 10, 0.62) : theme == 3 ? rgba(10, 7, 4, 0.62) : rgba(4, 7, 4, 0.62);
+    out property <color> scrim-soft: theme == 1 ? rgba(5, 4, 10, 0.45) : theme == 2 ? rgba(3, 7, 10, 0.45) : theme == 3 ? rgba(10, 7, 4, 0.45) : rgba(4, 7, 4, 0.45);
 }
 
 /// One row in a themed context menu.
@@ -89,7 +89,7 @@ component ContextMenuItem inherits Rectangle {
     in property <bool> divider: false;
     callback clicked;
 
-    height: 34px;
+    height: 36px;
     border-radius: 8px;
     background: item-touch.has-hover
         ? (root.danger ? rgba(255, 107, 107, 0.12) : Tokens.surface-2)
@@ -111,7 +111,7 @@ component ContextMenuItem inherits Rectangle {
         height: 22px;
         text: root.label;
         color: root.danger ? Tokens.danger : Tokens.text;
-        font-size: 12.5px;
+        font-size: 14px;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -854,7 +854,7 @@ export component Toast inherits Rectangle {
     in property <string> message;
     callback dismissed;
 
-    width: 360px;
+    width: Math.min(420px, toast-text.preferred-width + 66px);
     height: body.preferred-height;
     border-radius: 12px;
     background: Tokens.surface;
@@ -869,11 +869,11 @@ export component Toast inherits Rectangle {
     drop-shadow-color: rgba(0, 0, 0, 0.50);
 
     body := HorizontalLayout {
-        padding-top: 10px;
-        padding-bottom: 10px;
-        padding-left: 12px;
-        padding-right: 8px;
-        spacing: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 8px;
         alignment: start;
 
         VerticalLayout {
@@ -890,7 +890,7 @@ export component Toast inherits Rectangle {
                         : Tokens.info;
             }
         }
-        Text {
+        toast-text := Text {
             text: root.message;
             color: Tokens.text;
             font-size: 12.5px;
@@ -899,8 +899,8 @@ export component Toast inherits Rectangle {
             horizontal-stretch: 1;
         }
         Rectangle {
-            width: 22px;
-            height: 22px;
+            width: 20px;
+            height: 20px;
             border-radius: 6px;
             background: close-touch.has-hover ? Tokens.surface-2 : transparent;
             Path {
@@ -949,19 +949,23 @@ export component Field inherits VerticalLayout {
 export component Panel inherits Rectangle {
     in property <string> title;
     in property <string> description;
+    in property <bool> compact: false;
     border-radius: 16px;
     background: Tokens.surface;
     border-width: 1px;
     border-color: Tokens.border;
 
     VerticalLayout {
-        padding-top: 22px;
-        padding-bottom: 22px;
-        padding-left: 24px;
-        padding-right: 24px;
-        spacing: 18px;
+        padding-top: root.compact ? 14px : 16px;
+        padding-bottom: root.compact ? 14px : 16px;
+        padding-left: root.compact ? 18px : 20px;
+        padding-right: root.compact ? 18px : 20px;
+        spacing: root.compact ? 10px : 12px;
         alignment: start;
-        VerticalLayout {
+        // A conditional rather than `visible`: an invisible header still took
+        // a layout slot in practice, which left compact panels with no title
+        // (Diagnostics) a large empty band above their first row.
+        if root.title != "" || root.description != "" : VerticalLayout {
             spacing: 4px;
             Text {
                 text: root.title;

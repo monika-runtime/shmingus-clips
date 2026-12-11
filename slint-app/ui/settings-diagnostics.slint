@@ -1,0 +1,189 @@
+import { CardButton, Panel, Tokens } from "components.slint";
+
+// One environment check, as returned by `backend::diagnostics::environment_report`.
+export struct DiagnosticRow {
+    label: string,
+    detail: string,
+    ok: bool,
+    required: bool,
+}
+
+// One step of `backend::selftest::run()`'s report.
+export struct SelfTestRow {
+    name: string,
+    detail: string,
+    ok: bool,
+}
+
+// Diagnostics: actions first, then the self-test results, then the environment
+// checks. The content column scrolls; this keeps the two buttons in view.
+export component DiagnosticsPanel inherits Panel {
+    in property <[DiagnosticRow]> checks;
+    in property <string> copy-status;
+    in property <bool> copy-failed;
+    callback copy-report;
+
+    in property <bool> self-test-busy: false;
+    in property <bool> self-test-ran: false;
+    in property <bool> self-test-ok: false;
+    in property <string> self-test-error: "";
+    in property <[SelfTestRow]> self-test-steps;
+    in property <[string]> self-test-artifacts;
+    callback run-self-test;
+
+    title: "";
+    description: "";
+    compact: true;
+
+    HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+        Text {
+            text: "Environment";
+            color: Tokens.text;
+            font-size: 16px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        CardButton {
+            label: root.self-test-busy ? "Testing…" : "Run self-test";
+            icon-text: "M3 12h4l3-8 4 16 3-8h4";
+            height: 30px;
+            clicked => {
+                if !root.self-test-busy {
+                    root.run-self-test();
+                }
+            }
+        }
+        CardButton {
+            label: "Copy bug report";
+            icon-text: "M8 4h8v3H8Z M6 7h12v14H6Z";
+            height: 30px;
+            clicked => { root.copy-report(); }
+        }
+    }
+    Text {
+        text: "Checks and a real encode/save test, without choosing a screen.";
+        color: Tokens.muted;
+        font-size: 12px;
+    }
+
+    if root.copy-status != "" : Text {
+        text: root.copy-status;
+        color: root.copy-failed ? Tokens.danger : Tokens.success;
+        font-size: 11.5px;
+        wrap: word-wrap;
+    }
+
+    if root.self-test-busy : Text {
+        text: "Encoding a test clip and writing the thumbnail…";
+        color: Tokens.muted;
+        font-size: 11.5px;
+    }
+
+    if root.self-test-ran : VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.self-test-ok ? "Self-test passed" : "Self-test failed";
+                color: root.self-test-ok ? Tokens.success : Tokens.warn;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.self-test-ok
+                    ? "Test clip encoded, saved with both audio tracks and thumbnailed."
+                    : "One step failed; the detail says why.";
+                color: Tokens.muted;
+                font-size: 11.5px;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        for step in root.self-test-steps : HorizontalLayout {
+            spacing: 8px;
+            height: 18px;
+            Text {
+                text: step.ok ? "✓" : "✕";
+                color: step.ok ? Tokens.success : Tokens.danger;
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: step.name;
+                color: Tokens.text;
+                font-size: 11.5px;
+                vertical-alignment: center;
+                width: 150px;
+            }
+            Text {
+                text: step.detail;
+                color: Tokens.faint;
+                font-size: 10.5px;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+        if root.self-test-error != "" : Text {
+            text: root.self-test-error;
+            color: Tokens.danger;
+            font-size: 11.5px;
+            wrap: word-wrap;
+        }
+        for artifact in root.self-test-artifacts : Text {
+            text: artifact;
+            color: Tokens.faint;
+            font-size: 10.5px;
+            font-family: "monospace";
+            overflow: elide;
+        }
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    for check in root.checks : VerticalLayout {
+        spacing: 1px;
+        HorizontalLayout {
+            spacing: 8px;
+            height: 18px;
+            Text {
+                text: check.ok ? "✓" : (check.required ? "✕" : "!");
+                color: check.ok ? Tokens.success : (check.required ? Tokens.danger : Tokens.warn);
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: check.label;
+                color: Tokens.text;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: check.ok ? "OK" : (check.required ? "Missing" : "Optional");
+                color: check.ok ? Tokens.faint : (check.required ? Tokens.danger : Tokens.warn);
+                font-size: 10.5px;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            padding-left: 20px;
+            Text {
+                text: check.detail;
+                color: Tokens.faint;
+                font-size: 10.5px;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+
+    if root.checks.length == 0 : Text {
+        text: "Checking this machine…";
+        color: Tokens.faint;
+        font-size: 11.5px;
+    }
+}

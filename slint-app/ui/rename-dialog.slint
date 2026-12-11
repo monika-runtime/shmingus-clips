@@ -1,0 +1,90 @@
+import { CardButton, Tokens } from "components.slint";
+import { LineEdit } from "std-widgets.slint";
+
+export component RenameDialog inherits Rectangle {
+    background: Tokens.scrim;
+    in property <string> initial-title: "";
+    in-out property <string> value: "";
+    callback submit(string);
+    callback cancel;
+
+    init => { root.value = root.initial-title; }
+    changed initial-title => {
+        root.value = root.initial-title;
+    }
+
+    outside := TouchArea {
+        clicked => { root.cancel(); }
+    }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        alignment: center;
+
+    HorizontalLayout {
+        alignment: center;
+
+    card := Rectangle {
+        width: min(parent.width - 48px, 460px);
+        border-radius: 14px;
+        background: Tokens.surface;
+        border-width: 1px;
+        border-color: Tokens.border;
+
+        card-touch := TouchArea { }
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+            alignment: start;
+
+            Text {
+                text: "Rename clip";
+                color: Tokens.text;
+                font-size: 18px;
+                font-weight: 650;
+            }
+            Text {
+                text: "The file is renamed on disk; the clip keeps its place in the library.";
+                color: Tokens.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                height: 36px;
+                border-radius: 8px;
+                background: Tokens.surface-2;
+                border-width: 1px;
+                border-color: Tokens.border;
+                LineEdit {
+                    width: 100%;
+                    height: 100%;
+                    text: root.value;
+                    edited(text) => { root.value = text; }
+                    accepted => { root.submit(root.value); }
+                }
+            }
+
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                CardButton {
+                    label: "Cancel";
+                    height: 32px;
+                    ghost: true;
+                    clicked => { root.cancel(); }
+                }
+                CardButton {
+                    label: "Rename";
+                    height: 32px;
+                    primary: true;
+                    clicked => { root.submit(root.value); }
+                }
+            }
+        }
+    }
+    }
+    }
+}

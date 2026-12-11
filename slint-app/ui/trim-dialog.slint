@@ -1,0 +1,173 @@
+import { CardButton, Tokens } from "components.slint";
+
+export component TrimDialog inherits Rectangle {
+    background: Tokens.scrim;
+    in property <string> clip-title: "";
+    in property <string> duration-label: "0:00";
+    in property <int> duration-ms: 0;
+    in-out property <float> start-frac: 0.0;
+    in-out property <float> end-frac: 1.0;
+    callback submit(float, float);
+    callback cancel;
+
+    public pure function time-label(fraction: float) -> string {
+        return "\{Math.round(root.duration-ms / 100.0 * fraction) / 10.0}s";
+    }
+
+    outside := TouchArea {
+        clicked => { root.cancel(); }
+    }
+
+    card := Rectangle {
+        width: min(parent.width - 48px, 560px);
+        height: 320px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 14px;
+        background: Tokens.surface;
+        border-width: 1px;
+        border-color: Tokens.border;
+
+        card-touch := TouchArea { }
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+            alignment: start;
+
+            Text {
+                text: "Trim clip";
+                color: Tokens.text;
+                font-size: 18px;
+                font-weight: 650;
+            }
+            Text {
+                text: "\{root.clip-title} · \{root.duration-label}";
+                color: Tokens.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+            Text {
+                text: "Drag the two handles to choose the part to keep. The trimmed range is saved as a new clip; the original stays untouched.";
+                color: Tokens.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                height: 84px;
+                background: transparent;
+
+                HorizontalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 20px;
+                    Text {
+                        text: root.time-label(root.start-frac);
+                        color: Tokens.accent;
+                        font-family: "monospace";
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.time-label(root.end-frac);
+                        color: Tokens.accent;
+                        font-family: "monospace";
+                        font-size: 11.5px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+
+                track := Rectangle {
+                    x: 0px;
+                    y: 38px;
+                    width: 100%;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Tokens.surface-3;
+
+                    Rectangle {
+                        x: track.width * root.start-frac;
+                        width: track.width * (root.end-frac - root.start-frac);
+                        height: 10px;
+                        border-radius: 5px;
+                        background: Tokens.accent;
+                    }
+                }
+
+                start-touch := TouchArea {
+                    x: track.width * root.start-frac - 12px;
+                    y: 26px;
+                    width: 24px;
+                    height: 34px;
+                    mouse-cursor: pointer;
+                    moved => {
+                        if (self.pressed) {
+                            let absolute = self.absolute-position.x + self.mouse-x;
+                            let fraction = (absolute - track.absolute-position.x) / track.width;
+                            root.start-frac = Math.max(0.0, Math.min(fraction, root.end-frac - 0.02));
+                        }
+                    }
+                    Rectangle {
+                        x: 5px;
+                        y: 4px;
+                        width: 14px;
+                        height: 26px;
+                        border-radius: 7px;
+                        background: Tokens.accent;
+                        border-width: 2px;
+                        border-color: Tokens.surface;
+                    }
+                }
+
+                end-touch := TouchArea {
+                    x: track.width * root.end-frac - 12px;
+                    y: 26px;
+                    width: 24px;
+                    height: 34px;
+                    mouse-cursor: pointer;
+                    moved => {
+                        if (self.pressed) {
+                            let absolute = self.absolute-position.x + self.mouse-x;
+                            let fraction = (absolute - track.absolute-position.x) / track.width;
+                            root.end-frac = Math.min(1.0, Math.max(fraction, root.start-frac + 0.02));
+                        }
+                    }
+                    Rectangle {
+                        x: 5px;
+                        y: 4px;
+                        width: 14px;
+                        height: 26px;
+                        border-radius: 7px;
+                        background: Tokens.accent;
+                        border-width: 2px;
+                        border-color: Tokens.surface;
+                    }
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                CardButton {
+                    label: "Cancel";
+                    height: 32px;
+                    ghost: true;
+                    clicked => { root.cancel(); }
+                }
+                CardButton {
+                    label: "Trim";
+                    height: 32px;
+                    primary: true;
+                    clicked => { root.submit(root.start-frac, root.end-frac); }
+                }
+            }
+        }
+    }
+}

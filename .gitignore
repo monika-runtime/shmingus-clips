@@ -28,3 +28,6 @@ share-server/
 
 # Review screenshots (large binaries, kept locally)
 docs/ux-review/
+
+# Slint interface build output
+slint-app/target/

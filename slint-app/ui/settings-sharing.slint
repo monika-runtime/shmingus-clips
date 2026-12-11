@@ -1,0 +1,234 @@
+import { LineEdit } from "std-widgets.slint";
+import { CardButton, Field, Panel, Tokens } from "components.slint";
+
+/// One row of the signed-in account's shared clips.
+export struct ShareItem {
+    id: string,
+    title: string,
+    url: string,
+}
+
+export component SharingPanel inherits Panel {
+    in-out property <string> share-url;
+    /// The Authentik username; empty while signed out.
+    in property <string> account-name: "";
+    /// The Authentik profile picture, empty when the server sends none.
+    in property <image> avatar;
+    in property <bool> signed-in: false;
+    /// Set while a sign-in, refresh or removal is running.
+    in property <bool> busy: false;
+    in property <bool> test-busy: false;
+    in property <string> test-status: "";
+    /// The result of the last action, shown under the account row.
+    in property <string> message: "";
+    /// The signed-in account's shares, newest first.
+    in property <[ShareItem]> shares;
+
+    callback share-url-changed(string);
+    callback sign-in;
+    callback sign-out;
+    callback refresh-shares;
+    callback remove-share(string);
+    callback test-server;
+
+    title: "Sharing";
+    description: "Upload clips you choose to your self-hosted share service. Viewing a link never needs an account.";
+
+    // The account comes first: whether uploads work is the question people
+    // arrive with, and the server address is the setting they change once.
+    Field {
+        label: "Shmingus account";
+        hint: root.signed-in ? "Uploads and your shared clips belong to this account." : "Uploads are refused until you sign in.";
+        HorizontalLayout {
+            spacing: 10px;
+            height: 34px;
+            if root.signed-in : Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                clip: true;
+                background: Tokens.surface-2;
+                border-width: 1px;
+                border-color: Tokens.border;
+                Image {
+                    source: root.avatar;
+                    width: 100%;
+                    height: 100%;
+                }
+                if root.avatar.width <= 0 : Path {
+                    viewbox-width: 24.0;
+                    viewbox-height: 24.0;
+                    commands: "M12 11.5a3.75 3.75 0 1 0 0-7.5 3.75 3.75 0 0 0 0 7.5Z M4.5 20a7.5 7.5 0 0 1 15 0";
+                    fill: transparent;
+                    stroke: Tokens.muted;
+                    stroke-width: 1.6px;
+                    width: 20px;
+                    height: 20px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 10px;
+                Text {
+                    text: root.signed-in ? (root.account-name == "" ? "Signed in" : root.account-name) : "Signed out";
+                    color: root.signed-in ? Tokens.text : Tokens.muted;
+                    font-size: 13px;
+                    font-weight: root.signed-in ? 600 : 400;
+                    vertical-alignment: center;
+                }
+                if root.busy : Text {
+                    text: "Working…";
+                    color: Tokens.faint;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                if root.signed-in : CardButton {
+                    label: "Sign out";
+                    height: 28px;
+                    clicked => {
+                        root.sign-out();
+                    }
+                }
+            }
+            if !root.signed-in : CardButton {
+                label: "Sign in with Authentik";
+                primary: true;
+                clicked => {
+                    root.sign-in();
+                }
+            }
+        }
+    }
+
+    // The address box is as wide as its own hint, with the test button beside
+    // it, instead of a full-width field with a lonely button underneath.
+    Field {
+        label: "Share server";
+        hint: "The public HTTPS address of the share service.";
+        HorizontalLayout {
+            spacing: 8px;
+            height: 36px;
+            Rectangle {
+                width: 330px;
+                height: 36px;
+                border-radius: 10px;
+                background: Tokens.bg-soft;
+                border-width: 1px;
+                border-color: Tokens.border;
+                LineEdit {
+                    width: 100%;
+                    height: 100%;
+                    text <=> root.share-url;
+                    placeholder-text: "https://clips.shmingus.net";
+                    font-size: 13px;
+                    edited(text) => {
+                        root.share-url-changed(text);
+                    }
+                }
+            }
+            CardButton {
+                label: root.test-busy ? "Testing…" : "Test server";
+                height: 36px;
+                clicked => { root.test-server(); }
+            }
+            if root.test-status != "" : Text {
+                text: root.test-status;
+                color: Tokens.muted;
+                font-size: 11.5px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+    }
+
+    if root.signed-in : VerticalLayout {
+        spacing: 8px;
+        padding-top: 2px;
+        padding-bottom: 4px;
+        HorizontalLayout {
+            width: 506px;
+            padding-right: 10px;
+            height: 28px;
+            Text {
+                text: "Shared clips";
+                color: Tokens.text;
+                font-size: 12.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            CardButton {
+                label: "Refresh";
+                ghost: true;
+                width: 96px;
+                height: 28px;
+                clicked => {
+                    root.refresh-shares();
+                }
+            }
+        }
+
+        if root.shares.length == 0 : Text {
+            text: "No shared clips yet. Sharing a clip adds it here.";
+            color: Tokens.faint;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        for item in root.shares : Rectangle {
+            // Fixed width, so the card ends at the Remove button and the
+            // Refresh button above lines up with that column.
+            width: min(parent.width, 506px);
+            height: 34px;
+            border-radius: 10px;
+            background: Tokens.bg-soft;
+            border-width: 1px;
+            border-color: Tokens.border;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 10px;
+                cross-axis-alignment: center;
+                // Fixed width keeps Remove right after the text and in the
+                // same place on every row, instead of pinned to the far edge.
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    width: 380px;
+                    Text {
+                        text: item.title == "" ? "Untitled clip" : item.title;
+                        color: Tokens.text;
+                        font-size: 12.5px;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: item.url;
+                        color: Tokens.faint;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+                CardButton {
+                    label: "Remove";
+                    width: 96px;
+                    height: 24px;
+                    icon-text: "M6 7h12 M9 7V4h6v3 M8 7l1 13h6l1-13";
+                    clicked => {
+                        root.remove-share(item.id);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.message != "" : Text {
+        text: root.message;
+        color: Tokens.muted;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}

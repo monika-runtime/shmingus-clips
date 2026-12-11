@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Tauri bundle (x86_64)
+    name: Slint AppImage (x86_64)
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -37,68 +37,70 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: slint-app -> target
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          # libunwind-dev is a hard dependency of libgstreamer1.0-dev; naming it
-          # explicitly lets apt resolve it against the runner image's libunwind8.
           sudo apt-get install -y --no-install-recommends \
             build-essential curl wget file patchelf libfuse2 libunwind-dev \
-            libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libxkbcommon-dev libfontconfig1-dev libfreetype-dev \
+            libgl1-mesa-dev libwayland-dev libasound2-dev
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check the tag matches the app version
+      - name: Check the tag matches the app versions
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           version="$(node -p "require('./package.json').version")"
+          slint_version="$(grep '^version' slint-app/Cargo.toml | head -1 | cut -d'"' -f2)"
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
             exit 1
           fi
+          if [ "$version" != "$slint_version" ]; then
+            echo "::error::slint-app/Cargo.toml is $slint_version but package.json is $version"
+            exit 1
+          fi
 
-      - name: Build bundles
-        env:
-          # linuxdeploy is itself an AppImage; running it extracted avoids FUSE
-          # problems on runners that lack /dev/fuse.
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: pnpm tauri build
+      - name: Build the Slint app
+        run: cargo build --release --manifest-path slint-app/Cargo.toml
 
-      - name: Upload bundles
-        uses: actions/upload-artifact@v4
-        with:
-          name: shmingus-clips-linux-x86_64
-          path: |
-            src-tauri/target/release/bundle/appimage/*.AppImage
-            src-tauri/target/release/bundle/deb/*.deb
-          if-no-files-found: error
-
-      - name: Sign the AppImage for the updater
+      - name: Package and sign the AppImage
         if: startsWith(github.ref, 'refs/tags/v')
         env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           version="$(node -p "require('./package.json').version")"
-          pnpm tauri signer sign \
-            "src-tauri/target/release/bundle/appimage/Shmingus Clips_${version}_amd64.AppImage"
-
-      - name: Prepare release assets
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          mkdir -p release
-          cp "src-tauri/target/release/bundle/appimage/Shmingus Clips_${version}_amd64.AppImage" \
-            "release/shmingus-clips_${version}_amd64.AppImage"
-          cp "src-tauri/target/release/bundle/deb/Shmingus Clips_${version}_amd64.deb" \
-            "release/shmingus-clips_${version}_amd64.deb"
-          cp "src-tauri/target/release/bundle/appimage/Shmingus Clips_${version}_amd64.AppImage.sig" \
-            "release/shmingus-clips_${version}_amd64.AppImage.sig"
+          mkdir -p SlintAppDir/usr/bin release
+          cp slint-app/target/release/shmingus-slint SlintAppDir/usr/bin/shmingus-slint
+          cp src-tauri/icons/128x128.png SlintAppDir/shmingus.png
+          cat > SlintAppDir/shmingus.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Shmingus Clips
+          Exec=shmingus-slint
+          Icon=shmingus
+          Type=Application
+          Categories=AudioVideo;Utility;
+          EOF
+          curl -fsSL -o /tmp/linuxdeploy \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x /tmp/linuxdeploy
+          ARCH=x86_64 /tmp/linuxdeploy --appimage-extract-and-run \
+            --appdir SlintAppDir \
+            --executable slint-app/target/release/shmingus-slint \
+            --desktop-file SlintAppDir/shmingus.desktop \
+            --icon-file src-tauri/icons/128x128.png
+          curl -fsSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          ARCH=x86_64 /tmp/appimagetool --appimage-extract-and-run \
+            SlintAppDir "release/shmingus-clips_${version}_amd64.AppImage"
+          pnpm tauri signer sign "release/shmingus-clips_${version}_amd64.AppImage"
           node -e '
             const fs = require("fs");
             const v = process.argv[1];
@@ -120,12 +122,36 @@ jobs:
           ' "$version"
           cat release/latest.json
 
+      - name: Write release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          previous="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
+          {
+            echo "## Shmingus Clips $version"
+            echo
+            echo "The native Rust + Slint rewrite of the desktop app. It keeps the same application id, settings, clip library and update feed as 0.5.14, so an existing install updates in place."
+            echo
+            if [ -n "$previous" ]; then
+              echo "### Changes since $previous"
+              git log --no-merges --pretty=format:"- %s" "$previous..$GITHUB_REF_NAME"
+            else
+              echo "### Changes"
+              git log --no-merges --pretty=format:"- %s" -n 100 "$GITHUB_REF_NAME"
+            fi
+            echo
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: Shmingus Clips ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
           fail_on_unmatched_files: true
           files: |
-            release/*
+            release/*.AppImage
+            release/*.AppImage.sig
+            release/latest.json

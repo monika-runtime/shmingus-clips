@@ -471,9 +471,9 @@ export component Library inherits Rectangle {
 
     clip-popup := PopupWindow {
         x: max(8px, min(root.menu-x, root.width - 240px));
-        y: max(8px, min(root.menu-y, root.height - (root.clip-menu-items.length * 34px + 20px)));
+        y: max(8px, min(root.menu-y, root.height - (root.clip-menu-items.length * 36px + 20px)));
         width: 232px;
-        height: root.clip-menu-items.length * 34px + 12px;
+        height: root.clip-menu-items.length * 36px + 12px;
         close-policy: close-on-click-outside;
 
         MenuSurface {
@@ -489,9 +489,9 @@ export component Library inherits Rectangle {
 
     page-popup := PopupWindow {
         x: max(8px, min(root.menu-x, root.width - 240px));
-        y: max(8px, min(root.menu-y, root.height - (root.page-menu-items.length * 34px + 20px)));
+        y: max(8px, min(root.menu-y, root.height - (root.page-menu-items.length * 36px + 20px)));
         width: 232px;
-        height: root.page-menu-items.length * 34px + 12px;
+        height: root.page-menu-items.length * 36px + 12px;
         close-policy: close-on-click-outside;
 
         MenuSurface {

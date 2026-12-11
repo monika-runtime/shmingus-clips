@@ -1,0 +1,597 @@
+import { ClipCardData, CustomGameEntry, FilterChipData, Tokens } from "components.slint";
+import { Dashboard } from "dashboard.slint";
+import { Library } from "library.slint";
+import { PlayerView } from "player.slint";
+import { Rail } from "rail.slint";
+import { RenameDialog } from "rename-dialog.slint";
+import { ShareDialog } from "share-dialog.slint";
+import { SettingsScreen } from "settings.slint";
+
+import { ShareItem } from "settings-sharing.slint";
+import { DiagnosticRow, SelfTestRow } from "settings-diagnostics.slint";
+
+export component AppWindow inherits Window {
+    title: "Shmingus Clips";
+    forward-focus: key-handler;
+
+    key-handler := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.share-open) {
+                    root.share-close();
+                    return accept;
+                }
+                if (root.rename-open) {
+                    root.rename-cancel();
+                    return accept;
+                }
+                if (root.player-open && root.player-trim-mode) {
+                    root.player-trim-cancel();
+                    return accept;
+                }
+                if (root.player-open) {
+                    root.player-dismissed();
+                    return accept;
+                }
+            }
+            reject
+        }
+    }
+    width: 1240px;
+    height: 800px;
+    background: Tokens.bg;
+
+    in property <int> route: 0;
+    in property <int> settings-section: 0;
+    in property <string> version: "v0.5.14";
+    in property <[DiagnosticRow]> diagnostic-checks;
+    in property <bool> self-test-busy: false;
+    in property <bool> self-test-ran: false;
+    in property <bool> self-test-ok: false;
+    in property <string> self-test-error: "";
+    in property <[SelfTestRow]> self-test-steps;
+    in property <[string]> self-test-artifacts;
+    in property <string> diagnostics-status: "";
+    in property <bool> diagnostics-failed: false;
+    in property <string> update-status: "Not checked yet.";
+    in property <bool> update-failed: false;
+    in property <bool> update-checked: false;
+    in property <bool> update-available: false;
+    in property <bool> update-busy: false;
+    in property <string> status-label: "Idle";
+    in property <bool> buffering: false;
+    in property <string> buffer-label: "30 seconds";
+    in property <string> hotkey: "Alt + C";
+    in property <string> buffered-label: "0s";
+    in property <string> target-label: "30s";
+    in property <string> fps-label: "60 fps";
+    in property <string> hotkey-key1: "Alt";
+    in property <string> hotkey-key2: "C";
+    in property <string> hotkey-key3: "";
+    in property <float> fill: 0.0;
+    in property <string> monitor: "No screen selected";
+    in property <string> mic: "Mic on";
+    in property <string> desktop: "Desktop audio on";
+    in property <string> encoder: "Auto encoder";
+    in property <string> resolution: "1920×1080";
+    in property <bool> auto-hint: true;
+    in property <string> summary: "";
+    in property <string> save-dir: "";
+    in-out property <string> share-url: "";
+    in property <string> account-name: "";
+    /// The Authentik profile picture, empty while signed out.
+    in property <image> account-avatar;
+    in property <bool> signed-in: false;
+    in property <bool> share-test-busy: false;
+    in property <string> share-test-status: "";
+    in property <bool> busy: false;
+    in property <string> message: "";
+    in property <[ShareItem]> shares;
+    in property <string> query: "";
+    in property <string> sort-label: "Newest first";
+    in property <string> count-label: "0 of 0";
+    in property <string> active-filter: "all";
+    in property <[FilterChipData]> filters;
+    in property <[ClipCardData]> recent;
+    in property <[[ClipCardData]]> rows;
+    in property <[[bool]]> favorite-marks;
+    in property <string> library-status;
+
+    // The embedded player. It covers the content area beside the rail; the
+    // route underneath is untouched, so closing it returns to that screen.
+    in-out property <bool> player-open: false;
+    in property <string> player-clip-id: "";
+    in property <string> player-title: "";
+    in property <string> player-game: "";
+    in property <string> player-meta: "";
+    in property <string> player-recorded: "";
+    in property <string> player-resolution: "";
+    in property <string> player-size: "";
+    in property <string> player-path: "";
+    in property <float> player-duration-seconds: 0.0;
+    in property <image> player-poster;
+    in property <image> player-video;
+    in property <bool> player-playing: false;
+    in property <bool> player-favorite: false;
+    in property <float> player-progress: 0.0;
+    in property <string> player-position-label: "0:00";
+    in property <string> player-duration-label: "0:00";
+    in property <string> player-status: "";
+    in-out property <bool> player-trim-mode: false;
+    in-out property <bool> player-muted: false;
+    in-out property <float> player-trim-start: 0.0;
+    in-out property <float> player-trim-end: 1.0;
+    in-out property <bool> player-delete-armed: false;
+
+    in-out property <bool> share-open: false;
+    in property <string> link-title: "";
+    in property <string> link-url: "";
+    in property <string> link-embed: "";
+    in property <string> link-id: "";
+    in property <string> link-status: "";
+    in property <bool> share-busy: false;
+
+    in-out property <bool> rename-open: false;
+    in property <string> rename-id: "";
+    in property <string> rename-title: "";
+
+    in-out property <bool> trim-open: false;
+    in property <string> trim-id: "";
+    in property <string> trim-title: "";
+    in property <string> trim-duration-label: "0:00";
+    in property <int> trim-duration-ms: 0;
+    in-out property <float> trim-start-frac: 0.0;
+    in-out property <float> trim-end-frac: 1.0;
+
+    in property <int> buffer-preset: 1;
+    in property <bool> buffer-custom-open: false;
+    in-out property <string> buffer-custom-text: "";
+    in property <int> fps-preset: 1;
+    in property <int> max-width-preset: 2;
+    in property <int> encoder-preset: 0;
+
+    in property <bool> auto-detect: true;
+    in property <bool> start-on-game: true;
+    in property <bool> save-on-exit: true;
+    in property <bool> record-mic: true;
+    in property <bool> record-desktop: true;
+    in property <bool> tray: true;
+    in property <bool> launch-at-login: false;
+    in property <bool> notifications: true;
+    in property <bool> clip-sound: true;
+    in property <bool> software-rendering: false;
+
+    in property <string> game-name: "";
+    in property <bool> mic-on: true;
+    in property <bool> desktop-on: true;
+    in property <string> update-version: "";
+    in property <bool> sharing-enabled: false;
+    in property <bool> required-version-visible: false;
+    in property <string> required-version-message: "";
+    in property <bool> onboarding-visible: false;
+    in property <string> onboarding-title: "Finish setting up capture";
+    in property <string> onboarding-message: "";
+    in property <string> onboarding-action-label: "Open setup";
+    in property <bool> toast-visible: false;
+    in property <string> toast-message: "";
+    in property <string> toast-level: "info";
+    in property <string> shared-count: "";
+    in property <bool> no-clips: false;
+    in property <float> bitrate-mbps: 20.0;
+    in property <float> desktop-volume: 1.0;
+    in property <float> mic-volume: 1.0;
+    in property <[string]> mic-devices: [];
+    in property <int> mic-device-index: 0;
+    in property <float> mic-rms-db: -60.0;
+    in property <float> mic-peak-db: -60.0;
+    in property <bool> mic-level-live: false;
+    in-out property <bool> mic-auto-gain: false;
+    in-out property <bool> start-buffer-on-launch: false;
+    in property <[CustomGameEntry]> custom-games: [];
+    in property <[string]> running-processes: [];
+    in property <[string]> save-hotkey-keys: ["Alt", "C"];
+    in property <[string]> toggle-hotkey-keys: ["Ctrl", "Alt", "B"];
+    in property <[string]> mic-hotkey-keys: ["Ctrl", "Alt", "M"];
+
+    callback navigate(int);
+    callback settings-go(int);
+    callback open-diagnostics();
+    callback toggle-buffer();
+    callback save-clip;
+    callback share-clip(string);
+    callback choose-screen;
+    callback choose-folder;
+    callback save-dir-changed(string);
+    callback change-hotkey(int);
+    callback search(string);
+    callback sort-clicked;
+    callback filter-clicked(string);
+    callback open-folder;
+    callback clip-opened(int);
+    callback clip-action(int, string);
+    callback recent-opened(int);
+    callback recent-action(int, string);
+    // The embedded player's controls, forwarded to the Rust side.
+    callback player-dismissed;
+    callback player-toggle-play;
+    callback player-seek(float);
+    callback player-favorite-toggled;
+    callback player-delete-requested;
+    callback player-reveal-requested;
+    callback player-rename-requested;
+    callback player-export-requested;
+    callback player-trim-requested;
+    callback player-trim-confirm;
+    callback player-trim-cancel;
+    callback player-toggle-mute;
+    callback share-close;
+    callback share-copy(string);
+    callback share-open-browser;
+    callback share-remove;
+    callback share-cancel-upload;
+    callback rename-submit(string);
+    callback rename-cancel;
+    callback trim-submit(float, float);
+    callback trim-cancel;
+    callback buffer-preset-selected(int);
+    callback buffer-custom-edited(string);
+    callback fps-selected(int);
+    callback max-width-selected(int);
+    callback encoder-selected(int);
+    callback share-url-changed(string);
+    callback theme-changed(int);
+    callback sign-in;
+    callback sign-out;
+    callback refresh-shares;
+    callback test-server;
+    callback remove-share(string);
+    callback check-updates;
+    callback install-update;
+    callback copy-report;
+    callback run-self-test;
+    callback auto-detect-changed(bool);
+    callback start-on-game-changed(bool);
+    callback save-on-exit-changed(bool);
+    callback record-mic-changed(bool);
+    callback record-desktop-changed(bool);
+    callback tray-changed(bool);
+    callback launch-at-login-changed(bool);
+    callback notifications-changed(bool);
+    callback clip-sound-changed(bool);
+    callback software-rendering-changed(bool);
+    callback settings-reset;
+    callback toggle-mic;
+    callback desktop-audio-changed(bool);
+    callback open-capture-settings;
+    callback dismiss-update;
+    callback open-sharing-settings;
+    callback onboarding-action;
+    callback dismiss-onboarding;
+    callback dismiss-toast;
+    callback library-clear-filters;
+    callback bitrate-changed(float);
+    callback desktop-volume-changed(float);
+    callback mic-volume-changed(float);
+    callback mic-device-selected(int);
+    callback mic-auto-gain-changed(bool);
+    callback start-buffer-on-launch-changed(bool);
+    callback custom-game-process-edited(int, string);
+    callback custom-game-name-edited(int, string);
+    callback custom-game-added;
+    callback custom-game-add-process(string);
+    callback refresh-processes;
+    callback filter-processes(string);
+    callback custom-game-removed(int);
+
+    // Rust sets the saved theme before the window is shown.
+    public function apply-theme(theme: int) {
+        Tokens.theme = theme;
+    }
+
+    HorizontalLayout {
+        spacing: 0px;
+
+        Rail {
+            route: root.route;
+            version: root.version;
+            navigate(route) => {
+                root.player-dismissed();
+                root.navigate(route);
+            }
+            open-diagnostics => { root.open-diagnostics(); }
+        }
+
+        // The screens own their scroll views: each one fills this area and
+        // gives its content the height it needs.
+        Rectangle {
+            horizontal-stretch: 1;
+
+            if root.route == 0 : Dashboard {
+                width: 100%;
+                height: 100%;
+                status-label: root.status-label;
+                buffering: root.buffering;
+                hotkey: root.hotkey;
+                hotkey-key1: root.hotkey-key1;
+                hotkey-key2: root.hotkey-key2;
+                hotkey-key3: root.hotkey-key3;
+                buffered-label: root.buffered-label;
+                target-label: root.target-label;
+                fill: root.fill;
+                mic: root.mic;
+                desktop: root.desktop;
+                encoder: root.encoder;
+                resolution: root.resolution;
+                fps-label: root.fps-label;
+                summary: root.summary;
+                auto-start: root.start-on-game;
+                recent: root.recent;
+                game-name: root.game-name;
+                mic-on: root.mic-on;
+                desktop-on: root.desktop-on;
+                update-available: root.update-available;
+                update-version: root.update-version;
+                update-busy: root.update-busy;
+                sharing-enabled: root.sharing-enabled;
+                required-version-visible: root.required-version-visible;
+                required-version-message: root.required-version-message;
+                signed-in: root.signed-in;
+                onboarding-visible: root.onboarding-visible;
+                onboarding-title: root.onboarding-title;
+                onboarding-message: root.onboarding-message;
+                onboarding-action-label: root.onboarding-action-label;
+                toast-visible: root.toast-visible;
+                toast-message: root.toast-message;
+                toast-level: root.toast-level;
+                toggle-mic => { root.toggle-mic(); }
+                desktop-audio-changed(value) => { root.desktop-audio-changed(value); }
+                open-capture-settings => { root.open-capture-settings(); }
+                install-update => { root.install-update(); }
+                dismiss-update => { root.dismiss-update(); }
+                open-sharing-settings => { root.open-sharing-settings(); }
+                onboarding-action => { root.onboarding-action(); }
+                dismiss-onboarding => { root.dismiss-onboarding(); }
+                dismiss-toast => { root.dismiss-toast(); }
+                encoder-selected(index) => { root.encoder-selected(index); }
+                max-width-selected(index) => { root.max-width-selected(index); }
+                fps-selected(index) => { root.fps-selected(index); }
+                buffer-preset-selected(index) => { root.buffer-preset-selected(index); }
+                toggle-buffer => { root.toggle-buffer(); }
+                save-clip => { root.save-clip(); }
+                open-library => { root.navigate(1); }
+                auto-start-changed(value) => { root.start-on-game-changed(value); }
+                page-menu(action) => {
+                    if (action == "toggle-buffer") { root.toggle-buffer(); }
+                    if (action == "save-clip") { root.save-clip(); }
+                    if (action == "settings") { root.navigate(2); root.settings-go(0); }
+                    if (action == "open-folder") { root.open-folder(); }
+                }
+                recent-opened(index) => { root.recent-opened(index); }
+                recent-action(index, action) => { root.recent-action(index, action); }
+                share-clip(id) => { root.share-clip(id); }
+            }
+            if root.route == 1 : Library {
+                width: 100%;
+                height: 100%;
+                summary: root.summary;
+                rows: root.rows;
+                query: root.query;
+                sort-label: root.sort-label;
+                count-label: root.count-label;
+                filters: root.filters;
+                active-filter: root.active-filter;
+                search(text) => { root.search(text); }
+                sort-clicked => { root.sort-clicked(); }
+                filter-clicked(key) => { root.filter-clicked(key); }
+                open-folder => { root.open-folder(); }
+                shared-count: root.shared-count;
+                no-clips: root.no-clips;
+                clear-filters => { root.library-clear-filters(); }
+                buffering: root.buffering;
+                page-menu(action) => {
+                    if (action == "toggle-buffer") { root.toggle-buffer(); }
+                    if (action == "save-clip") { root.save-clip(); }
+                    if (action == "settings") { root.navigate(2); root.settings-go(0); }
+                    if (action == "open-folder") { root.open-folder(); }
+                }
+                favorite-marks: root.favorite-marks;
+                status: root.library-status;
+                clip-opened(index) => { root.clip-opened(index); }
+                clip-action(index, action) => { root.clip-action(index, action); }
+                share-clip(id) => { root.share-clip(id); }
+            }
+            if root.route == 2 : SettingsScreen {
+                width: 100%;
+                height: 100%;
+                section: root.settings-section;
+                version: root.version;
+                diagnostic-checks: root.diagnostic-checks;
+                diagnostics-status: root.diagnostics-status;
+                diagnostics-failed: root.diagnostics-failed;
+                self-test-busy: root.self-test-busy;
+                self-test-ran: root.self-test-ran;
+                self-test-ok: root.self-test-ok;
+                self-test-error: root.self-test-error;
+                self-test-steps: root.self-test-steps;
+                self-test-artifacts: root.self-test-artifacts;
+                update-status: root.update-status;
+                update-failed: root.update-failed;
+                update-checked: root.update-checked;
+                update-available: root.update-available;
+                update-version: root.update-version;
+                update-busy: root.update-busy;
+                monitor: root.monitor;
+                buffer-label: root.buffer-label;
+                save-dir: root.save-dir;
+                share-url: root.share-url;
+                account-name: root.account-name;
+                avatar: root.account-avatar;
+                signed-in: root.signed-in;
+                busy: root.busy;
+                message: root.message;
+                shares: root.shares;
+                share-test-busy: root.share-test-busy;
+                share-test-status: root.share-test-status;
+                encoder: root.encoder;
+                mic: root.mic;
+                resolution: root.resolution;
+                hotkey: root.hotkey;
+                toggle-hotkey: root.hotkey;
+                mic-hotkey: root.hotkey;
+                buffer-preset: root.buffer-preset;
+                buffer-custom-open: root.buffer-custom-open;
+                buffer-custom-text: root.buffer-custom-text;
+                fps-preset: root.fps-preset;
+                max-width-preset: root.max-width-preset;
+                encoder-preset: root.encoder-preset;
+                auto-detect: root.auto-detect;
+                start-on-game: root.start-on-game;
+                save-on-exit: root.save-on-exit;
+                record-mic: root.record-mic;
+                record-desktop: root.record-desktop;
+                tray: root.tray;
+                launch-at-login: root.launch-at-login;
+                notifications: root.notifications;
+                clip-sound: root.clip-sound;
+                software-rendering: root.software-rendering;
+                bitrate-mbps: root.bitrate-mbps;
+                desktop-volume: root.desktop-volume;
+                mic-volume: root.mic-volume;
+                mic-devices: root.mic-devices;
+                mic-device-index: root.mic-device-index;
+                mic-rms-db: root.mic-rms-db;
+                mic-peak-db: root.mic-peak-db;
+                mic-level-live: root.mic-level-live;
+                mic-auto-gain: root.mic-auto-gain;
+                start-buffer-on-launch: root.start-buffer-on-launch;
+                custom-games: root.custom-games;
+                running-processes: root.running-processes;
+                save-hotkey-keys: root.save-hotkey-keys;
+                toggle-hotkey-keys: root.toggle-hotkey-keys;
+                mic-hotkey-keys: root.mic-hotkey-keys;
+                go(section) => { root.settings-go(section); }
+                choose-screen => { root.choose-screen(); }
+                change-hotkey(index) => { root.change-hotkey(index); }
+                buffer-preset-selected(index) => { root.buffer-preset-selected(index); }
+                buffer-custom-edited(text) => {
+                    root.buffer-custom-text = text;
+                    root.buffer-custom-edited(text);
+                }
+                fps-selected(index) => { root.fps-selected(index); }
+                max-width-selected(index) => { root.max-width-selected(index); }
+                encoder-selected(index) => { root.encoder-selected(index); }
+                choose-folder => { root.choose-folder(); }
+                save-dir-changed(path) => { root.save-dir-changed(path); }
+                share-url-changed(url) => {
+                    root.share-url = url;
+                    root.share-url-changed(url);
+                }
+                theme-changed(index) => { root.theme-changed(index); }
+                sign-in => { root.sign-in(); }
+                sign-out => { root.sign-out(); }
+                refresh-shares => { root.refresh-shares(); }
+                test-server => { root.test-server(); }
+                remove-share(id) => { root.remove-share(id); }
+                check-updates => { root.check-updates(); }
+                install-update => { root.install-update(); }
+                copy-report => { root.copy-report(); }
+                run-self-test => { root.run-self-test(); }
+                auto-detect-changed(value) => { root.auto-detect-changed(value); }
+                start-on-game-changed(value) => { root.start-on-game-changed(value); }
+                save-on-exit-changed(value) => { root.save-on-exit-changed(value); }
+                record-mic-changed(value) => { root.record-mic-changed(value); }
+                record-desktop-changed(value) => { root.record-desktop-changed(value); }
+                tray-changed(value) => { root.tray-changed(value); }
+                launch-at-login-changed(value) => { root.launch-at-login-changed(value); }
+                notifications-changed(value) => { root.notifications-changed(value); }
+                clip-sound-changed(value) => { root.clip-sound-changed(value); }
+                software-rendering-changed(value) => { root.software-rendering-changed(value); }
+                reset-settings => { root.settings-reset(); }
+                bitrate-changed(value) => { root.bitrate-changed(value); }
+                desktop-volume-changed(value) => { root.desktop-volume-changed(value); }
+                mic-volume-changed(value) => { root.mic-volume-changed(value); }
+                mic-device-selected(index) => { root.mic-device-selected(index); }
+                mic-auto-gain-changed(value) => { root.mic-auto-gain-changed(value); }
+                start-buffer-on-launch-changed(value) => { root.start-buffer-on-launch-changed(value); }
+                custom-game-process-edited(index, text) => { root.custom-game-process-edited(index, text); }
+                custom-game-name-edited(index, text) => { root.custom-game-name-edited(index, text); }
+                custom-game-added => { root.custom-game-added(); }
+                custom-game-add-process(process) => { root.custom-game-add-process(process); }
+                refresh-processes => { root.refresh-processes(); }
+                filter-processes(text) => { root.filter-processes(text); }
+                custom-game-removed(index) => { root.custom-game-removed(index); }
+            }
+            // The player takes over the content area, never the rail.
+            if root.player-open : PlayerView {
+                width: 100%;
+                height: 100%;
+                clip-id: root.player-clip-id;
+                clip-title: root.player-title;
+                game: root.player-game;
+                meta: root.player-meta;
+                recorded: root.player-recorded;
+                resolution: root.player-resolution;
+                size-label: root.player-size;
+                path: root.player-path;
+                duration-seconds: root.player-duration-seconds;
+                poster: root.player-poster;
+                video: root.player-video;
+                playing: root.player-playing;
+                favorite: root.player-favorite;
+                progress: root.player-progress;
+                position-label: root.player-position-label;
+                duration-label: root.player-duration-label;
+                status: root.player-status;
+                delete-armed <=> root.player-delete-armed;
+                dismiss-requested => { root.player-dismissed(); }
+                toggle-play => { root.player-toggle-play(); }
+                seek-to(ratio) => { root.player-seek(ratio); }
+                favorite-toggled => { root.player-favorite-toggled(); }
+                delete-requested => { root.player-delete-requested(); }
+                // The player's Share button and menu go through the same
+                // upload path as the library's.
+                share-requested => { root.share-clip(root.player-clip-id); }
+                reveal-requested => { root.player-reveal-requested(); }
+                rename-requested => { root.player-rename-requested(); }
+                export-requested => { root.player-export-requested(); }
+                trim-mode <=> root.player-trim-mode;
+                trim-start <=> root.player-trim-start;
+                trim-end <=> root.player-trim-end;
+                trim-requested => { root.player-trim-requested(); }
+                trim-confirm => { root.player-trim-confirm(); }
+                trim-cancel => { root.player-trim-cancel(); }
+                muted <=> root.player-muted;
+                toggle-mute => { root.player-toggle-mute(); }
+            }
+
+        }
+    }
+
+    if root.share-open : ShareDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clip-title: root.link-title;
+        url: root.link-url;
+        embed: root.link-embed;
+        status: root.link-status;
+        busy: root.share-busy;
+        close-requested => { root.share-close(); }
+        copy(text) => { root.share-copy(text); }
+        open-browser => { root.share-open-browser(); }
+        remove => { root.share-remove(); }
+        cancel-upload => { root.share-cancel-upload(); }
+    }
+
+    if root.rename-open : RenameDialog {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        initial-title: root.rename-title;
+        submit(text) => { root.rename-submit(text); }
+        cancel => { root.rename-cancel(); }
+    }
+
+}

@@ -2,7 +2,7 @@
 name = "shmingus-clips"
 version = "0.5.14"
 description = "Local game clip recorder for Linux"
-license = "GPL-2.0-only"
+license-file = "../LICENSE"
 authors = ["maf"]
 edition = "2024"
 
