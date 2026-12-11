@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.9
+
+- Updating no longer leaves the previous AppImage mount server running. The relaunch inherited the AppImage runtime's mount descriptor (fd 1023), which kept every old mount busy so its FUSE server could never unmount. The new build is now started with only stdin, stdout and stderr.
+
 ## 0.6.8
 
 - The update banners put their buttons at the right edge of the banner, instead of leaving a wide gap after them. The layout inside the banner kept its content width, so the flexible text never pushed the buttons across.

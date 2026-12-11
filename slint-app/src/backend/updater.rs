@@ -230,6 +230,42 @@ fn decode_tauri_text(encoded: &str) -> std::result::Result<String, String> {
     String::from_utf8(bytes).map_err(|error| format!("not text: {error}"))
 }
 
+
+/// Start the new AppImage a moment from now, with nothing inherited from this
+/// process but stdio.
+///
+/// The AppImage runtime keeps the squashfs mount open on descriptor 1023 for
+/// the life of the app. A child that inherits it keeps the old mount busy, so
+/// the old FUSE server can never unmount and lingers after every update. The
+/// descriptor is closed in the child before it execs.
+fn spawn_replacement(appimage: &std::path::Path) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg("sleep 1; exec \"$0\" >/dev/null 2>&1")
+        .arg(appimage)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: only async-signal-safe calls (close_range/close) run here, after
+    // the fork and before the exec.
+    unsafe {
+        command.pre_exec(|| {
+            let closed = libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
+            if closed != 0 {
+                for fd in 3..1024 {
+                    libc::close(fd);
+                }
+            }
+            Ok(())
+        });
+    }
+    command.spawn()
+}
+
 /// Download, verify and install the available update, then restart into it.
 ///
 /// Only the packaged AppImage can replace itself. A developer build returns a
@@ -317,11 +353,7 @@ pub fn install(status: &UpdateStatus, on_stage: &dyn Fn(&str)) -> Result<()> {
     // crashed in `_glViewport` on NVIDIA. A detached shell waits, then execs
     // the new AppImage; this process quits through the normal event loop and
     // releases the name on the way out.
-    Command::new("sh")
-        .arg("-c")
-        .arg("sleep 1; exec \"$0\" >/dev/null 2>&1")
-        .arg(&appimage)
-        .spawn()
+    spawn_replacement(&appimage)
         .map_err(|error| BackendError::Message(format!("could not restart: {error}")))?;
     match slint::quit_event_loop() {
         Ok(()) => Ok(()),
