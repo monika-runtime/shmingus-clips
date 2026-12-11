@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+- The updater decodes Tauri's base64-wrapped minisign public key and signature before checking them. Signed AppImage updates now install instead of failing with "bad update public key".
+- The error shown by an unpackaged build now reads "this build is not the packaged AppImage, so it cannot update itself".
+
 ## 0.6.1
 
 - The replay buffer bar on the Dashboard fills with the accent gradient from the original app instead of a flat colour.

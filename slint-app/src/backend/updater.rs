@@ -219,6 +219,17 @@ pub fn status_message(status: &Result<UpdateStatus>) -> (String, bool) {
     }
 }
 
+
+/// Decode the base64 wrapper Tauri puts around minisign key and signature
+/// files. The result is the text of the file itself.
+fn decode_tauri_text(encoded: &str) -> std::result::Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes = STANDARD
+        .decode(encoded.trim())
+        .map_err(|error| format!("invalid base64: {error}"))?;
+    String::from_utf8(bytes).map_err(|error| format!("not text: {error}"))
+}
+
 /// Download, verify and install the available update, then restart into it.
 ///
 /// Only the packaged AppImage can replace itself. A developer build returns a
@@ -268,9 +279,16 @@ pub fn install(status: &UpdateStatus, on_stage: &dyn Fn(&str)) -> Result<()> {
     on_stage("Verifying the signature…");
     let data = std::fs::read(&staging)
         .map_err(|error| BackendError::Message(format!("could not read the download: {error}")))?;
-    let public_key = minisign_verify::PublicKey::from_base64(PUBLIC_KEY)
+    // Tauri stores both the key and the signature as base64 of the minisign
+    // text file, so they have to be decoded once before minisign-verify parses
+    // them.
+    let key_text = decode_tauri_text(PUBLIC_KEY)
         .map_err(|error| BackendError::Message(format!("bad update public key: {error}")))?;
-    let signature = minisign_verify::Signature::decode(signature)
+    let public_key = minisign_verify::PublicKey::decode(&key_text)
+        .map_err(|error| BackendError::Message(format!("bad update public key: {error}")))?;
+    let signature_text = decode_tauri_text(signature)
+        .map_err(|error| BackendError::Message(format!("bad update signature: {error}")))?;
+    let signature = minisign_verify::Signature::decode(&signature_text)
         .map_err(|error| BackendError::Message(format!("bad update signature: {error}")))?;
     public_key
         .verify(&data, &signature, false)
@@ -295,6 +313,13 @@ pub fn install(status: &UpdateStatus, on_stage: &dyn Fn(&str)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_embedded_public_key_decodes_and_parses() {
+        let text = decode_tauri_text(PUBLIC_KEY).expect("base64");
+        assert!(text.starts_with("untrusted comment:"));
+        minisign_verify::PublicKey::decode(&text).expect("minisign public key");
+    }
 
     #[test]
     fn compares_versions_numerically_not_as_text() {
