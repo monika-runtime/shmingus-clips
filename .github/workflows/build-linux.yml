@@ -23,6 +23,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The release notes read the changelog and, as a fallback, the commits
+          # since the previous tag, so the whole history has to be present.
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
         with:
@@ -127,20 +131,28 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           previous="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
-          {
-            echo "## Shmingus Clips $version"
-            echo
-            echo "The native Rust + Slint rewrite of the desktop app. It keeps the same application id, settings, clip library and update feed as 0.5.14, so an existing install updates in place."
-            echo
-            if [ -n "$previous" ]; then
-              echo "### Changes since $previous"
-              git log --no-merges --pretty=format:"- %s" "$previous..$GITHUB_REF_NAME"
-            else
-              echo "### Changes"
-              git log --no-merges --pretty=format:"- %s" -n 100 "$GITHUB_REF_NAME"
-            fi
-            echo
-          } > release-notes.md
+          # Prefer the curated section for this version in CHANGELOG.md; fall
+          # back to the commit list since the previous tag.
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="$version" '
+              /^## / { keep = ($0 ~ ("^## " ver "( |$)")) ; next }
+              keep
+            ' CHANGELOG.md > release-notes.md
+          fi
+          if [ ! -s release-notes.md ]; then
+            {
+              echo "## Shmingus Clips $version"
+              echo
+              if [ -n "$previous" ]; then
+                echo "### Changes since $previous"
+                git log --no-merges --pretty=format:"- %s" "$previous..$GITHUB_REF_NAME"
+              else
+                echo "### Changes"
+                git log --no-merges --pretty=format:"- %s" -n 100 "$GITHUB_REF_NAME"
+              fi
+              echo
+            } > release-notes.md
+          fi
           cat release-notes.md
 
       - name: Publish GitHub release

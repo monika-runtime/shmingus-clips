@@ -1,0 +1,43 @@
+# Changelog
+
+## 0.6.0
+
+The native Rust + Slint rewrite of the desktop app. It keeps the same application id, settings file, clip library, desktop entry and update feed as 0.5.14, so an existing install updates in place and keeps its clips and preferences.
+
+### Capture
+- Screen capture, encoding and the one second replay buffer run in the native app through the ScreenCast portal, with NVENC or x264.
+- Desktop audio and microphone are separate AAC tracks plus a mixed track every player understands.
+- The microphone and desktop audio switches mute their track in place. They no longer restart the pipeline or clear the buffer.
+- Held seconds, buffer meter and status update live from the capture engine.
+
+### Hotkeys
+- Global hotkeys bind at startup through one portal session: `Alt+C` saves a clip, `Ctrl+Alt+B` toggles the buffer, `Ctrl+Alt+M` mutes the microphone.
+- Verified while a game has focus, with and without the game window targeted.
+
+### Library and player
+- Native library with thumbnails, search, filters, favorites, rename, reveal, export, delete and shared badges.
+- Embedded player with seek, mute, favorite, share, delete, and inline trim with a range preview.
+- Menu actions no longer stall the window: thumbnails are cached, and delete and thumbnail refresh run off the interface thread.
+
+### Sharing
+- Authentik sign in and uploads to the self hosted share service from the player or a card menu.
+- Account panel with the Authentik profile picture, a compact server row with its Test button, and a Remove button per clip.
+- Deleting or unsharing a clip removes it from the server as well.
+
+### Settings
+- Capture, audio, hotkeys, storage, sharing, app, updates and diagnostics, laid out like the original and tightened throughout.
+- Custom games pick from a searchable list of running programs.
+- Maximum width and encoding live under Capture, where they belong.
+- Reset to defaults appears only on the App page.
+
+### Desktop integration
+- Tray with Open, Save clip, Start or stop the buffer, and Quit, plus close to tray, launch at login and a single instance.
+- The app runs in its own systemd app scope, so the portals resolve the `shmingus` identity.
+
+### Diagnostics and updates
+- Live environment checks, a headless encode and remux self test, and a copyable bug report that reuses the last self test and confirms the copy.
+- Signed AppImage updates through `latest.json`, installed in place.
+- Game detection covers Steam, Heroic, Epic and custom process names.
+
+### Packaging
+- CI builds, signs and publishes only the Slint AppImage, and each release carries this changelog.
