@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.11
+
+- The tray icon is the app's own icon instead of a red recording dot, so it no longer looks like the recorder indicator KDE adds while the buffer runs.
+- The window sets its own icon too, which covers X11 and window menus that read the icon property. On Wayland the title bar still resolves the icon from the desktop entry, which points at the same image.
+- Updating now guarantees the previous build exits within a few seconds, so an update cannot leave two sessions running at once.
+
 ## 0.6.10
 
 - Page notices sit above the page content as a full-width strip that starts at the sidebar edge, instead of scrolling with the body.

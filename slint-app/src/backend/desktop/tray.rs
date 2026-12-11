@@ -65,12 +65,15 @@ impl KsniTray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        "media-record".into()
+        // The app's own icon. A red recording dot here made the tray
+        // indistinguishable from the recorder indicator KDE shows while the
+        // buffer runs.
+        "shmingus".into()
     }
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
-            icon_name: "media-record".into(),
+            icon_name: "shmingus".into(),
             title: "Shmingus Clips".into(),
             description: if self.buffering() {
                 "Replay buffer is running".into()

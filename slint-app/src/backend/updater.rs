@@ -355,6 +355,14 @@ pub fn install(status: &UpdateStatus, on_stage: &dyn Fn(&str)) -> Result<()> {
     // releases the name on the way out.
     spawn_replacement(&appimage)
         .map_err(|error| BackendError::Message(format!("could not restart: {error}")))?;
+    // Backstop: if the event loop does not stop for any reason, end this
+    // process a few seconds from now so an update cannot leave two sessions
+    // running at once. The kill is a no-op once this process is gone.
+    let pid = std::process::id();
+    let _ = Command::new("sh")
+        .arg("-c")
+        .arg(format!("sleep 4; kill -TERM {pid} 2>/dev/null"))
+        .spawn();
     match slint::quit_event_loop() {
         Ok(()) => Ok(()),
         Err(_) => {
