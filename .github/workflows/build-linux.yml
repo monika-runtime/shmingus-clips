@@ -94,7 +94,7 @@ jobs:
             --appdir SlintAppDir \
             --executable slint-app/target/release/shmingus-slint \
             --desktop-file SlintAppDir/shmingus.desktop \
-            --icon-file src-tauri/icons/128x128.png
+            --icon-file SlintAppDir/shmingus.png
           curl -fsSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
