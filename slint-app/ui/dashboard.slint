@@ -589,7 +589,9 @@ export component Dashboard inherits Rectangle {
                                 width: track.width * root.fill;
                                 height: 100%;
                                 border-radius: 7px;
-                                background: Tokens.accent;
+                                // The old window filled the bar with a soft
+                                // gradient rather than a flat accent.
+                                background: @linear-gradient(90deg, Tokens.accent.with-alpha(0.35), Tokens.accent);
                             }
                         }
                     }

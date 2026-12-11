@@ -1,6 +1,6 @@
 [package]
 name = "shmingus-slint"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "Native Slint interface for Shmingus Clips"
 license-file = "../LICENSE"

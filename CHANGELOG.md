@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- The replay buffer bar on the Dashboard fills with the accent gradient from the original app instead of a flat colour.
+- Launcher entries left by earlier builds (the Tauri product name and the development "(Slint)" entries) are removed on launch, so the menu keeps one Shmingus Clips shortcut.
+
 ## 0.6.0
 
 The native Rust + Slint rewrite of the desktop app. It keeps the same application id, settings file, clip library, desktop entry and update feed as 0.5.14, so an existing install updates in place and keeps its clips and preferences.
