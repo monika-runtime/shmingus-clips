@@ -42,6 +42,7 @@ export component SharingPanel inherits Panel {
         HorizontalLayout {
             spacing: 10px;
             height: 34px;
+            cross-axis-alignment: center;
             if root.signed-in : Rectangle {
                 width: 34px;
                 height: 34px;
@@ -71,6 +72,7 @@ export component SharingPanel inherits Panel {
             HorizontalLayout {
                 horizontal-stretch: 1;
                 alignment: start;
+                cross-axis-alignment: center;
                 spacing: 10px;
                 Text {
                     text: root.signed-in ? (root.account-name == "" ? "Signed in" : root.account-name) : "Signed out";
@@ -85,6 +87,8 @@ export component SharingPanel inherits Panel {
                     font-size: 12px;
                     vertical-alignment: center;
                 }
+                // Both states put their button in the same slot beside the
+                // name, so signing out does not move it across the panel.
                 if root.signed-in : CardButton {
                     label: "Sign out";
                     height: 28px;
@@ -92,12 +96,13 @@ export component SharingPanel inherits Panel {
                         root.sign-out();
                     }
                 }
-            }
-            if !root.signed-in : CardButton {
-                label: "Sign in with Authentik";
-                primary: true;
-                clicked => {
-                    root.sign-in();
+                if !root.signed-in : CardButton {
+                    label: "Sign in with Authentik";
+                    primary: true;
+                    height: 28px;
+                    clicked => {
+                        root.sign-in();
+                    }
                 }
             }
         }

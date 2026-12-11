@@ -647,8 +647,8 @@ export component SettingsScreen inherits Rectangle {
                                 }
                             }
                             Field {
-                                label: "Add from what is running";
-                                hint: "Pick the program you play the game in; its process name is all detection needs.";
+                                label: "Add a game";
+                                hint: "Pick the program you play the game in, or add a process name yourself.";
                                 HorizontalLayout {
                                     spacing: 8px;
                                     height: 32px;
@@ -658,16 +658,12 @@ export component SettingsScreen inherits Rectangle {
                                         height: 32px;
                                         clicked => { root.open-process-picker(); }
                                     }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                height: 32px;
-                                CardButton {
-                                    label: "Add game manually";
-                                    icon-text: "M12 5v14 M5 12h14";
-                                    height: 32px;
-                                    clicked => { root.custom-game-added(); }
+                                    CardButton {
+                                        label: "Add game manually";
+                                        icon-text: "M12 5v14 M5 12h14";
+                                        height: 32px;
+                                        clicked => { root.custom-game-added(); }
+                                    }
                                 }
                             }
                         }

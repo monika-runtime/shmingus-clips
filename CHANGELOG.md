@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.5
+
+- Signing out keeps the sign-in button in the same place beside the account name instead of sending it to the far edge, and the account row is vertically centred.
+- "Choose a running program" and "Add game manually" sit side by side, since they are two ways to do the same thing.
+
 ## 0.6.4
 
 - Installing an update now quits the app through its normal shutdown and starts the new build a second later, instead of exiting abruptly. The hard exit could crash inside the NVIDIA driver while the window was torn down (SIGSEGV in `_glViewport`), which left a crash report even though the update itself had worked.
