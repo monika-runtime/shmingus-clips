@@ -311,10 +311,25 @@ pub fn install(status: &UpdateStatus, on_stage: &dyn Fn(&str)) -> Result<()> {
     std::fs::rename(&staging, &appimage)
         .map_err(|error| BackendError::Message(format!("could not replace the AppImage: {error}")))?;
 
-    Command::new(&appimage)
+    // Start the replacement after this process is gone. Spawning it first
+    // races the single-instance name, and exiting hard with `process::exit`
+    // tears the GL context down inside the driver's atexit hook, which has
+    // crashed in `_glViewport` on NVIDIA. A detached shell waits, then execs
+    // the new AppImage; this process quits through the normal event loop and
+    // releases the name on the way out.
+    Command::new("sh")
+        .arg("-c")
+        .arg("sleep 1; exec \"$0\" >/dev/null 2>&1")
+        .arg(&appimage)
         .spawn()
         .map_err(|error| BackendError::Message(format!("could not restart: {error}")))?;
-    std::process::exit(0);
+    match slint::quit_event_loop() {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            // No event loop to stop (a headless run): exit directly.
+            std::process::exit(0);
+        }
+    }
 }
 
 #[cfg(test)]
