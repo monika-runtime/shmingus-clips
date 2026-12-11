@@ -92,7 +92,16 @@ const CLIPFORGE_DESKTOP_MARKER: &str = "X-Clipforge-AppImage=";
 /// Launcher entries left behind by earlier names or by the Tauri app. Only a
 /// file carrying the expected marker is removed; someone else's entry with the
 /// same name is never touched.
-const LEGACY_ENTRIES: [(&str, &str); 1] = [("clipforge", CLIPFORGE_DESKTOP_MARKER)];
+const SLINT_DESKTOP_MARKER: &str = "X-Shmingus-Clips-Slint-AppImage=";
+
+const LEGACY_ENTRIES: [(&str, &str); 4] = [
+    ("clipforge", CLIPFORGE_DESKTOP_MARKER),
+    // The Tauri build wrote its launcher under the product name.
+    ("Shmingus Clips", CLIPFORGE_DESKTOP_MARKER),
+    // Development builds of the Slint rewrite left these behind.
+    ("shmingus-clips-slint", SLINT_DESKTOP_MARKER),
+    ("clips-slint", SLINT_DESKTOP_MARKER),
+];
 
 // ---------------------------------------------------------------------------
 // Entry point
