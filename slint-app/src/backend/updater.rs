@@ -231,7 +231,7 @@ pub fn install(status: &UpdateStatus, on_stage: &dyn Fn(&str)) -> Result<()> {
         .map(std::path::PathBuf::from)
         .ok_or_else(|| {
             BackendError::Message(
-                "updates install only in the packaged AppImage build".into(),
+                "this build is not the packaged AppImage, so it cannot update itself".into(),
             )
         })?;
 
