@@ -282,20 +282,27 @@ pub fn install(status: &UpdateStatus, on_stage: &dyn Fn(&str)) -> Result<()> {
     // Tauri stores both the key and the signature as base64 of the minisign
     // text file, so they have to be decoded once before minisign-verify parses
     // them.
-    let key_text = decode_tauri_text(PUBLIC_KEY)
-        .map_err(|error| BackendError::Message(format!("bad update public key: {error}")))?;
-    let public_key = minisign_verify::PublicKey::decode(&key_text)
-        .map_err(|error| BackendError::Message(format!("bad update public key: {error}")))?;
-    let signature_text = decode_tauri_text(signature)
-        .map_err(|error| BackendError::Message(format!("bad update signature: {error}")))?;
-    let signature = minisign_verify::Signature::decode(&signature_text)
-        .map_err(|error| BackendError::Message(format!("bad update signature: {error}")))?;
-    public_key
-        .verify(&data, &signature, false)
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&staging);
-            BackendError::Message(format!("the update signature did not verify: {error}"))
+    let verified = (|| -> std::result::Result<(), BackendError> {
+        let key_text = decode_tauri_text(PUBLIC_KEY)
+            .map_err(|error| BackendError::Message(format!("bad update public key: {error}")))?;
+        let public_key = minisign_verify::PublicKey::decode(&key_text)
+            .map_err(|error| BackendError::Message(format!("bad update public key: {error}")))?;
+        let signature_text = decode_tauri_text(signature).map_err(|error| {
+            BackendError::Message(format!("bad update signature: {error}"))
         })?;
+        let signature = minisign_verify::Signature::decode(&signature_text)
+            .map_err(|error| BackendError::Message(format!("bad update signature: {error}")))?;
+        public_key
+            .verify(&data, &signature, false)
+            .map_err(|error| {
+                BackendError::Message(format!("the update signature did not verify: {error}"))
+            })
+    })();
+    if let Err(error) = verified {
+        // Do not leave a half-downloaded AppImage beside the real one.
+        let _ = std::fs::remove_file(&staging);
+        return Err(error);
+    }
 
     on_stage("Installing and restarting…");
     use std::os::unix::fs::PermissionsExt;

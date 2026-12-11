@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- A failed signature check removes the downloaded update file instead of leaving it beside the AppImage.
+- Release used to exercise the in-app updater from 0.6.2.
+
 ## 0.6.2
 
 - The updater decodes Tauri's base64-wrapped minisign public key and signature before checking them. Signed AppImage updates now install instead of failing with "bad update public key".
