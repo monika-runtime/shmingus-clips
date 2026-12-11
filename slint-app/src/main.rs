@@ -884,6 +884,7 @@ fn apply_settings(ui: &AppWindow, view: &SettingsView) {
     ui.set_desktop_volume(view.desktop_volume);
     ui.set_mic_volume(view.mic_volume);
     ui.set_mic_auto_gain(view.mic_auto_gain);
+    ui.set_mic_noise_suppression(view.mic_noise_suppression);
     ui.set_start_buffer_on_launch(view.start_buffer_on_launch);
     let games: Vec<CustomGameEntry> = view
         .custom_games
@@ -2119,6 +2120,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(ui) = weak.upgrade() else { return };
             let mut backend = shared.borrow_mut();
             if backend.settings.set_mic_volume(value.clamp(0.0, 2.0)).is_ok() {
+                let view = backend.view();
+                apply_settings(&ui, &view);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = backend.clone();
+        ui.on_mic_noise_suppression_changed(move |value| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut backend = shared.borrow_mut();
+            if backend.settings.set_mic_noise_suppression(value).is_ok() {
                 let view = backend.view();
                 apply_settings(&ui, &view);
             }

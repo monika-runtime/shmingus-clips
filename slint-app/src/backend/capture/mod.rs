@@ -673,6 +673,7 @@ impl Engine {
             },
             volume: settings.audio.desktop_volume,
             enabled: settings.audio.desktop_enabled,
+            noise_suppression: false,
         });
         let mic_device = settings
             .audio
@@ -689,6 +690,7 @@ impl Engine {
                 },
                 volume: settings.audio.mic_volume,
                 enabled: settings.audio.mic_enabled,
+                noise_suppression: settings.audio.mic_noise_suppression,
             });
 
         let spec = pipeline::PipelineSpec {
@@ -807,6 +809,7 @@ fn capture_fields_changed(previous: &CaptureSettings, next: &CaptureSettings) ->
         || previous.encoder != next.encoder
         || previous.max_width != next.max_width
         || previous.audio.mic_device != next.audio.mic_device
+        || previous.audio.mic_noise_suppression != next.audio.mic_noise_suppression
         || previous
             .capture_monitor
             .as_ref()

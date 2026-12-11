@@ -42,6 +42,8 @@ pub struct AudioBranch {
     /// stays in the mix at zero gain, so turning it on later never has to
     /// rebuild the pipeline (which would throw away the buffered footage).
     pub enabled: bool,
+    /// Experimental: clean the microphone with WebRTC's noise suppressor.
+    pub noise_suppression: bool,
 }
 
 pub enum VideoSource {
@@ -563,30 +565,49 @@ fn audio_chain(branch: &AudioBranch) -> Result<(Vec<gst::Element>, gst::Element)
 
     let convert = element("audioconvert")?;
     let resample = element("audioresample")?;
-    let caps = capsfilter(
+    let encoder = element("avenc_aac")?;
+    encoder.set_property("bitrate", 192_000i32);
+    let queue = element("queue")?;
+
+    let mut chain = vec![source, volume.clone(), convert, resample];
+
+    if branch.noise_suppression {
+        // webrtcdsp only takes S16LE interleaved or F32LE non-interleaved, so
+        // convert for it and back again afterwards.
+        match element("webrtcdsp") {
+            Ok(dsp) => {
+                dsp.set_property("noise-suppression", true);
+                dsp.set_property("echo-cancel", false);
+                dsp.set_property("gain-control", false);
+                chain.push(capsfilter(
+                    gst::Caps::builder("audio/x-raw")
+                        .field("format", "S16LE")
+                        .field("layout", "interleaved")
+                        .field("rate", 48_000i32)
+                        .field("channels", 2i32)
+                        .build(),
+                )?);
+                chain.push(dsp);
+                chain.push(element("audioconvert")?);
+            }
+            Err(error) => log::warn!(
+                "microphone noise suppression is unavailable on this system: {error}"
+            ),
+        }
+    }
+
+    chain.push(capsfilter(
         gst::Caps::builder("audio/x-raw")
             .field("format", "F32LE")
             .field("layout", "interleaved")
             .field("rate", 48_000i32)
             .field("channels", 2i32)
             .build(),
-    )?;
-    let encoder = element("avenc_aac")?;
-    encoder.set_property("bitrate", 192_000i32);
-    let queue = element("queue")?;
+    )?);
+    chain.push(encoder);
+    chain.push(queue);
 
-    Ok((
-        vec![
-            source,
-            volume.clone(),
-            convert,
-            resample,
-            caps,
-            encoder,
-            queue,
-        ],
-        volume,
-    ))
+    Ok((chain, volume))
 }
 
 fn element(factory: &str) -> Result<gst::Element> {

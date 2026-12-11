@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.7
+
+- The recommended update banner no longer mentions uploads; only the blocking banner does, and only when the server actually refuses the build.
+- Experimental microphone noise suppression under Settings > Audio, using WebRTC's noise suppressor for fans, hum and keyboard noise. It restarts the buffer when switched.
+
 ## 0.6.6
 
 - The app checks the update feed shortly after launch and every twelve hours, so the update banner appears on its own instead of waiting for Settings.

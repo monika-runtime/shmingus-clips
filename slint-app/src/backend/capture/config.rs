@@ -48,6 +48,8 @@ pub struct AudioSettings {
     pub mic_device: Option<String>,
     pub mic_volume: f32,
     pub mic_auto_gain: bool,
+    /// Experimental: run the microphone through WebRTC's noise suppressor.
+    pub mic_noise_suppression: bool,
 }
 
 impl Default for AudioSettings {
@@ -59,6 +61,7 @@ impl Default for AudioSettings {
             mic_device: None,
             mic_volume: 1.0,
             mic_auto_gain: false,
+            mic_noise_suppression: false,
         }
     }
 }
@@ -190,6 +193,11 @@ impl CaptureSettings {
                     audio.unwrap_or(&Value::Null),
                     "micAutoGain",
                     defaults.audio.mic_auto_gain,
+                ),
+                mic_noise_suppression: boolean(
+                    audio.unwrap_or(&Value::Null),
+                    "micNoiseSuppression",
+                    defaults.audio.mic_noise_suppression,
                 ),
             },
             hotkeys: Hotkeys {

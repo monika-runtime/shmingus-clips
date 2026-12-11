@@ -222,6 +222,7 @@ export component SettingsScreen inherits Rectangle {
     in property <float> mic-peak-db: -60.0;
     in property <bool> mic-level-live: false;
     in-out property <bool> mic-auto-gain: false;
+    in-out property <bool> mic-noise-suppression: false;
     in-out property <bool> start-buffer-on-launch: false;
     in property <[CustomGameEntry]> custom-games: [];
     /// Running processes offered as custom games, refreshed when the picker opens.
@@ -281,6 +282,7 @@ export component SettingsScreen inherits Rectangle {
     callback mic-volume-changed(float);
     callback mic-device-selected(int);
     callback mic-auto-gain-changed(bool);
+    callback mic-noise-suppression-changed(bool);
     callback start-buffer-on-launch-changed(bool);
     callback custom-game-process-edited(int, string);
     callback custom-game-name-edited(int, string);
@@ -813,6 +815,32 @@ export component SettingsScreen inherits Rectangle {
                                 enabled: root.record-mic;
                                 on: root.mic-auto-gain;
                                 clicked => { root.mic-auto-gain-changed(!root.mic-auto-gain); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            opacity: root.record-mic ? 1.0 : 0.5;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "Suppress background noise (experimental)";
+                                    color: Tokens.text;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Runs the microphone through WebRTC's noise suppressor, which helps with fans, hum and keyboard noise. Restarts the buffer when switched.";
+                                    color: Tokens.muted;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Toggle {
+                                enabled: root.record-mic;
+                                on: root.mic-noise-suppression;
+                                clicked => { root.mic-noise-suppression-changed(!root.mic-noise-suppression); }
                             }
                         }
                     }

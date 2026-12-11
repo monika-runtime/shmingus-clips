@@ -124,6 +124,8 @@ pub struct SettingsView {
     pub desktop_volume: f32,
     /// Lift a quiet microphone in the mixed track at save time.
     pub mic_auto_gain: bool,
+    /// Experimental: suppress steady background noise on the microphone.
+    pub mic_noise_suppression: bool,
     /// Display name of the monitor the portal captured.
     pub capture_monitor: Option<String>,
     /// PipeWire node id of the captured monitor, when one is saved.
@@ -204,6 +206,10 @@ impl SettingsStore {
             desktop_volume: audio_gain(audio, "desktopVolume", 1.0),
             mic_auto_gain: audio
                 .and_then(|audio| audio.get("micAutoGain"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            mic_noise_suppression: audio
+                .and_then(|audio| audio.get("micNoiseSuppression"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             capture_monitor: capture_monitor
@@ -408,6 +414,13 @@ impl SettingsStore {
     /// Lift a quiet microphone in the mixed track at save time.
     pub fn set_mic_auto_gain(&mut self, value: bool) -> io::Result<()> {
         self.put_audio("micAutoGain", json!(value))?;
+        self.notify_capture_reload();
+        Ok(())
+    }
+
+    /// Experimental: suppress steady background noise on the microphone.
+    pub fn set_mic_noise_suppression(&mut self, value: bool) -> io::Result<()> {
+        self.put_audio("micNoiseSuppression", json!(value))?;
         self.notify_capture_reload();
         Ok(())
     }

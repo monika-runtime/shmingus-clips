@@ -336,7 +336,7 @@ export component Dashboard inherits Rectangle {
                 : "An update is available";
             message: root.update-busy
                 ? "Downloading and installing…"
-                : "Uploads and sharing still work on this build. Installing now is recommended, not required.";
+                : "Install now, or later when it suits you.";
             action-label: root.update-busy ? "Installing…" : "Update";
             secondary-label: "Later";
             action-clicked => { root.install-update(); }
