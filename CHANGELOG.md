@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.6
+
+- The app checks the update feed shortly after launch and every twelve hours, so the update banner appears on its own instead of waiting for Settings.
+- Two distinct update banners: "Shmingus Clips X is available" when uploads and sharing still work on this build, and "This version can no longer upload" when the share server refuses it. The blocking one takes priority.
+
 ## 0.6.5
 
 - Signing out keeps the sign-in button in the same place beside the account name instead of sending it to the far edge, and the account row is vertically centred.

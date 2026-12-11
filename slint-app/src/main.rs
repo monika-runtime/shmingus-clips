@@ -1181,6 +1181,42 @@ fn set_process_options(ui: &AppWindow, processes: &[String]) {
     ui.set_running_processes(ModelRc::new(VecModel::from(options)));
 }
 
+
+/// Ask the update feed whether a newer release exists and fold the answer into
+/// the interface. A background check stays quiet while it runs, so the settings
+/// page does not flicker every twelve hours.
+fn run_update_check(ui: slint::Weak<AppWindow>, manual: bool) {
+    let Some(window) = ui.upgrade() else { return };
+    if manual {
+        window.set_update_status("Checking for a new release…".into());
+        window.set_update_failed(false);
+        window.set_update_checked(false);
+        window.set_update_available(false);
+    }
+    std::thread::spawn(move || {
+        let status = crate::backend::updater::check();
+        let (message, failed) = crate::backend::updater::status_message(&status);
+        let available_version = match &status {
+            Ok(crate::backend::updater::UpdateStatus::Available { version, .. }) => {
+                Some(version.clone())
+            }
+            _ => None,
+        };
+        let available = available_version.is_some();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui.upgrade() {
+                if manual || available || failed {
+                    ui.set_update_status(message.into());
+                    ui.set_update_failed(failed);
+                }
+                ui.set_update_checked(true);
+                ui.set_update_available(available);
+                ui.set_update_version(available_version.unwrap_or_default().into());
+            }
+        });
+    });
+}
+
 fn apply_account_state(ui: &AppWindow, account: &Account, shares: Vec<ServerShare>) {
     ui.set_signed_in(account.signed_in);
     ui.set_account_name(account.display_name().unwrap_or_default().into());
@@ -1928,33 +1964,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let weak = ui.as_weak();
     ui.on_check_updates(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.set_update_status("Checking for a new release…".into());
-        ui.set_update_failed(false);
-        ui.set_update_checked(false);
-        ui.set_update_available(false);
-
-        let handle = ui.as_weak();
-        std::thread::spawn(move || {
-            let status = crate::backend::updater::check();
-            let (message, failed) = crate::backend::updater::status_message(&status);
-            let available_version = match &status {
-                Ok(crate::backend::updater::UpdateStatus::Available { version, .. }) => {
-                    Some(version.clone())
-                }
-                _ => None,
-            };
-            let available = available_version.is_some();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = handle.upgrade() {
-                    ui.set_update_status(message.into());
-                    ui.set_update_failed(failed);
-                    ui.set_update_checked(true);
-                    ui.set_update_available(available);
-                    ui.set_update_version(available_version.unwrap_or_default().into());
-                }
-            });
-        });
+        run_update_check(weak.clone(), true);
     });
 
     let weak = ui.as_weak();
@@ -2913,6 +2923,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.set_library_status(error.into());
                 }
             },
+        );
+    }
+
+    // The old window checked the feed twice a day and showed a banner when a
+    // release was waiting. Do the same: once shortly after launch, then every
+    // twelve hours, without the person opening Settings.
+    let update_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        update_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(12 * 60 * 60),
+            move || run_update_check(weak.clone(), false),
+        );
+    }
+    let first_update_check = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        first_update_check.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(15),
+            move || run_update_check(weak.clone(), false),
         );
     }
 

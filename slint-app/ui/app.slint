@@ -346,6 +346,7 @@ export component AppWindow inherits Window {
                 toggle-mic => { root.toggle-mic(); }
                 desktop-audio-changed(value) => { root.desktop-audio-changed(value); }
                 open-capture-settings => { root.open-capture-settings(); }
+                open-updates-settings => { root.navigate(2); root.settings-go(6); }
                 install-update => { root.install-update(); }
                 dismiss-update => { root.dismiss-update(); }
                 open-sharing-settings => { root.open-sharing-settings(); }

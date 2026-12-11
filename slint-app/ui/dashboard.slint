@@ -195,6 +195,7 @@ export component Dashboard inherits Rectangle {
     callback install-update;
     callback dismiss-update;
     callback open-sharing-settings;
+    callback open-updates-settings;
     callback onboarding-action;
     callback dismiss-onboarding;
     callback dismiss-toast;
@@ -318,21 +319,24 @@ export component Dashboard inherits Rectangle {
             live: root.buffering;
         }
 
+        // Two different situations, two different banners. The server refusing
+        // this build is urgent and comes first; a newer release that the server
+        // still accepts is a suggestion.
         if root.required-version-visible : Banner {
             tone: "danger";
-            title: "Update required";
+            title: "This version can no longer upload";
             message: root.required-version-message;
-            action-label: "Open sharing settings";
-            action-clicked => { root.open-sharing-settings(); }
+            action-label: "Open updates";
+            action-clicked => { root.open-updates-settings(); }
         }
-        if root.update-available : Banner {
+        if root.update-available && !root.required-version-visible : Banner {
             tone: "info";
             title: root.update-version != ""
                 ? "Shmingus Clips \{root.update-version} is available"
                 : "An update is available";
             message: root.update-busy
                 ? "Downloading and installing…"
-                : "Install now, or postpone and keep working.";
+                : "Uploads and sharing still work on this build. Installing now is recommended, not required.";
             action-label: root.update-busy ? "Installing…" : "Update";
             secondary-label: "Later";
             action-clicked => { root.install-update(); }
