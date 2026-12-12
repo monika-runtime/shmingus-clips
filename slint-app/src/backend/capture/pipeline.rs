@@ -290,6 +290,10 @@ fn pipeline_thread(
     // Smoothed gate gain and how long the input has stayed below the gate.
     let mut mic_applied = if mic_enabled { mic_gain } else { 0.0 };
     let mut mic_below = 0u32;
+    // Extra gain reduction from the limiter, always 1.0 at rest.
+    let mut limiter_gain = 1.0f64;
+    // Peaks are held this far below full scale so the encoder cannot clip.
+    const CEILING_DB: f64 = -2.0;
     let mut desktop_gain = spec
         .desktop_audio
         .as_ref()
@@ -355,7 +359,26 @@ fn pipeline_thread(
                                             0.18
                                         };
                                         mic_applied += (target - mic_applied) * coefficient;
-                                        volume.set_property("volume", mic_applied);
+
+                                        // Limiter: pull the gain down when the
+                                        // post-gain peak would exceed the
+                                        // ceiling, and let it back up slowly.
+                                        if mic_applied > 0.0 {
+                                            let output_peak =
+                                                peak + 20.0 * mic_applied.log10();
+                                            if output_peak > CEILING_DB {
+                                                limiter_gain *=
+                                                    10f64.powf((CEILING_DB - output_peak) / 20.0);
+                                            } else {
+                                                limiter_gain += (1.0 - limiter_gain) * 0.08;
+                                            }
+                                        } else {
+                                            limiter_gain = 1.0;
+                                        }
+                                        volume.set_property(
+                                            "volume",
+                                            (mic_applied * limiter_gain).max(0.0),
+                                        );
                                     }
                                 }
                             }
@@ -388,6 +411,7 @@ fn pipeline_thread(
                     mic_below = 0;
                     if let Some(volume) = mic_volume.as_ref() {
                         mic_applied = if enabled { mic_gain } else { 0.0 };
+                        limiter_gain = 1.0;
                         volume.set_property("volume", mic_applied);
                     }
                 }
@@ -397,6 +421,7 @@ fn pipeline_thread(
                     if mic_enabled {
                         if let Some(volume) = mic_volume.as_ref() {
                             mic_applied = mic_gain;
+                            limiter_gain = 1.0;
                             volume.set_property("volume", mic_applied);
                         }
                     }

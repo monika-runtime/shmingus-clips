@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.14
+
+- The microphone branch has a limiter after the gate: peaks are held 2 dB below full scale and the gain recovers slowly, so a shout cannot clip the encoded track. It only controls the gain the app applies; clipping at the microphone itself still needs a lower system input volume.
+
 ## 0.6.13
 
 - The microphone gate ramps its gain instead of jumping: it opens as soon as your voice crosses the marker, waits until the input has stayed clearly below it before closing, and fades out gently. That removes the hard cuts and the chatter around the threshold.
