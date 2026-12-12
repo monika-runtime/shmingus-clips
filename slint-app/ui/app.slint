@@ -188,6 +188,7 @@ export component AppWindow inherits Window {
     in property <bool> mic-level-live: false;
     in-out property <bool> mic-auto-gain: false;
     in-out property <bool> mic-noise-suppression: false;
+    in-out property <float> mic-gate-db: -60.0;
     in-out property <bool> start-buffer-on-launch: false;
     in property <[CustomGameEntry]> custom-games: [];
     in property <[string]> running-processes: [];
@@ -277,6 +278,7 @@ export component AppWindow inherits Window {
     callback mic-device-selected(int);
     callback mic-auto-gain-changed(bool);
     callback mic-noise-suppression-changed(bool);
+    callback mic-gate-db-changed(float);
     callback start-buffer-on-launch-changed(bool);
     callback custom-game-process-edited(int, string);
     callback custom-game-name-edited(int, string);
@@ -468,6 +470,7 @@ export component AppWindow inherits Window {
                 mic-level-live: root.mic-level-live;
                 mic-auto-gain: root.mic-auto-gain;
                 mic-noise-suppression: root.mic-noise-suppression;
+                mic-gate-db: root.mic-gate-db;
                 start-buffer-on-launch: root.start-buffer-on-launch;
                 custom-games: root.custom-games;
                 running-processes: root.running-processes;
@@ -518,6 +521,7 @@ export component AppWindow inherits Window {
                 mic-device-selected(index) => { root.mic-device-selected(index); }
                 mic-auto-gain-changed(value) => { root.mic-auto-gain-changed(value); }
                 mic-noise-suppression-changed(value) => { root.mic-noise-suppression-changed(value); }
+                mic-gate-db-changed(value) => { root.mic-gate-db-changed(value); }
                 start-buffer-on-launch-changed(value) => { root.start-buffer-on-launch-changed(value); }
                 custom-game-process-edited(index, text) => { root.custom-game-process-edited(index, text); }
                 custom-game-name-edited(index, text) => { root.custom-game-name-edited(index, text); }

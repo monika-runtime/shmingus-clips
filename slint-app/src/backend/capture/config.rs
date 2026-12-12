@@ -50,6 +50,10 @@ pub struct AudioSettings {
     pub mic_auto_gain: bool,
     /// Experimental: run the microphone through WebRTC's noise suppressor.
     pub mic_noise_suppression: bool,
+    /// Noise suppression strength: 0 low, 1 moderate, 2 high, 3 very high.
+    pub mic_noise_suppression_level: u8,
+    /// Microphone gate threshold in dBFS. -60 means the gate is off.
+    pub mic_gate_db: f32,
 }
 
 impl Default for AudioSettings {
@@ -62,6 +66,8 @@ impl Default for AudioSettings {
             mic_volume: 1.0,
             mic_auto_gain: false,
             mic_noise_suppression: false,
+            mic_noise_suppression_level: 2,
+            mic_gate_db: -60.0,
         }
     }
 }
@@ -199,6 +205,14 @@ impl CaptureSettings {
                     "micNoiseSuppression",
                     defaults.audio.mic_noise_suppression,
                 ),
+                mic_noise_suppression_level: audio
+                    .and_then(|audio| audio.get("micNoiseSuppressionLevel"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(defaults.audio.mic_noise_suppression_level as u64)
+                    .min(3) as u8,
+                mic_gate_db: number_f32(audio.unwrap_or(&Value::Null), "micGateDb")
+                    .unwrap_or(defaults.audio.mic_gate_db)
+                    .clamp(-60.0, -6.0),
             },
             hotkeys: Hotkeys {
                 save_clip: string(hotkeys.unwrap_or(&Value::Null), "saveClip")

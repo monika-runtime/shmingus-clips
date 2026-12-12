@@ -223,11 +223,16 @@ export component SettingsScreen inherits Rectangle {
     in property <bool> mic-level-live: false;
     in-out property <bool> mic-auto-gain: false;
     in-out property <bool> mic-noise-suppression: false;
+    in-out property <float> mic-gate-db: -60.0;
+    in-out property <bool> gate-dragging: false;
     in-out property <bool> start-buffer-on-launch: false;
     in property <[CustomGameEntry]> custom-games: [];
     /// Running processes offered as custom games, refreshed when the picker opens.
     in property <[string]> running-processes: [];
     in-out property <string> process-search: "";
+    in-out property <length> device-menu-x: 0px;
+    in-out property <length> device-menu-y: 0px;
+
     in property <[string]> save-hotkey-keys: ["Alt", "C"];
     in property <[string]> toggle-hotkey-keys: ["Ctrl", "Alt", "B"];
     in property <[string]> mic-hotkey-keys: ["Ctrl", "Alt", "M"];
@@ -283,6 +288,7 @@ export component SettingsScreen inherits Rectangle {
     callback mic-device-selected(int);
     callback mic-auto-gain-changed(bool);
     callback mic-noise-suppression-changed(bool);
+    callback mic-gate-db-changed(float);
     callback start-buffer-on-launch-changed(bool);
     callback custom-game-process-edited(int, string);
     callback custom-game-name-edited(int, string);
@@ -485,14 +491,14 @@ export component SettingsScreen inherits Rectangle {
                             changed(value) => { root.bitrate-changed(value); }
                         }
                         Field {
-                            label: "Maximum width";
-                            hint: "Downscales wide captures to keep files small. Full resolution keeps every pixel.";
+                            label: "Resolution";
+                            hint: "The height follows the 16:9 shape of these sizes. Native keeps every pixel of the monitor.";
                             SegmentedPair {
-                                first: "Full";
-                                second: "1280";
-                                third: "1920";
-                                fourth: "2560";
-                                fifth: "3840";
+                                first: "Native";
+                                second: "1280×720";
+                                third: "1920×1080";
+                                fourth: "2560×1440";
+                                fifth: "3840×2160";
                                 active: root.max-width-preset;
                                 selected(index) => { root.max-width-selected(index); }
                             }
@@ -502,7 +508,7 @@ export component SettingsScreen inherits Rectangle {
                             hint: "Auto uses NVIDIA hardware when it is available and falls back to x264.";
                             SegmentedPair {
                                 first: "Auto";
-                                second: "NVENC";
+                                second: "NVENC H.264";
                                 third: "x264";
                                 active: root.encoder-preset;
                                 selected(index) => { root.encoder-selected(index); }
@@ -718,13 +724,65 @@ export component SettingsScreen inherits Rectangle {
                         Field {
                             label: "Microphone device";
                             hint: "Leave it on system default unless you use a separate microphone.";
-                            Dropdown {
-                                value: root.mic-device-label();
-                                label: "System default";
-                                options: root.mic-devices;
-                                selected-index: root.mic-device-index;
-                                enabled: root.mic-devices.length > 0;
-                                selected(index) => { root.mic-device-selected(index); }
+                            // A plain list rather than a dropdown: the dropdown's
+                            // popup did not take clicks inside this page, so the
+                            // device could not be changed at all.
+                            if root.mic-devices.length == 0 : Text {
+                                text: "No audio sources were found.";
+                                color: Tokens.faint;
+                                font-size: 11.5px;
+                            }
+                            Rectangle {
+                                height: 34px;
+                                border-radius: 10px;
+                                background: device-toggle.has-hover ? Tokens.surface-2 : Tokens.bg-soft;
+                                border-width: 1px;
+                                border-color: device-toggle.has-hover ? Tokens.border-strong : Tokens.border;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.mic-device-label();
+                                        color: Tokens.text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Path {
+                                            viewbox-width: 24.0;
+                                            viewbox-height: 24.0;
+                                            commands: "M7 10l5 5 5-5";
+                                            fill: transparent;
+                                            stroke: Tokens.muted;
+                                            stroke-width: 1.8px;
+                                            width: 14px;
+                                            height: 14px;
+                                        }
+                                    }
+                                }
+                                device-toggle := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        // Anchored to the control itself, the way
+                                        // the dashboard menus are, instead of a
+                                        // popup with its own coordinates.
+                                        root.device-menu-x = clamp(
+                                            self.absolute-position.x - root.absolute-position.x,
+                                            8px,
+                                            root.width - 368px,
+                                        );
+                                        root.device-menu-y = clamp(
+                                            self.absolute-position.y - root.absolute-position.y + self.height + 4px,
+                                            8px,
+                                            root.height - (root.mic-devices.length * 30px + 20px),
+                                        );
+                                        device-popup.show();
+                                    }
+                                }
                             }
                         }
                         Slider {
@@ -741,9 +799,9 @@ export component SettingsScreen inherits Rectangle {
                         if root.record-mic : VerticalLayout {
                             spacing: 6px;
                             HorizontalLayout {
-                                height: 18px;
+                                height: 20px;
                                 Text {
-                                    text: "Input level";
+                                    text: "Input sensitivity";
                                     color: Tokens.text;
                                     font-size: 12.5px;
                                     font-weight: 600;
@@ -751,41 +809,157 @@ export component SettingsScreen inherits Rectangle {
                                     horizontal-stretch: 1;
                                 }
                                 Text {
-                                    text: !root.mic-level-live
-                                        ? "measuring…"
-                                        : (root.mic-peak-db <= -59.0
-                                            ? "no signal"
-                                            : "\{round(root.mic-peak-db)} dB peak · \{round(root.mic-rms-db)} dB RMS");
-                                    color: root.mic-peak-db > -6.0 ? Tokens.warn : Tokens.muted;
-                                    font-size: 11px;
+                                    // The live warning lives here rather than
+                                    // on its own line, so it cannot push the
+                                    // page down when it appears.
+                                    text: (root.mic-gate-db > -59.5
+                                        && root.mic-level-live
+                                        && root.mic-peak-db > -59.0
+                                        && root.mic-peak-db <= root.mic-gate-db)
+                                        ? "muting right now"
+                                        : (root.mic-gate-db <= -59.5
+                                            ? "Noise gate off"
+                                            : "Mutes below \{round(root.mic-gate-db)} dB");
+                                    color: (root.mic-gate-db > -59.5
+                                        && root.mic-level-live
+                                        && root.mic-peak-db > -59.0
+                                        && root.mic-peak-db <= root.mic-gate-db)
+                                        ? Tokens.warn
+                                        : (root.mic-gate-db <= -59.5 ? Tokens.faint : Tokens.accent);
+                                    font-size: 11.5px;
+                                    font-weight: 600;
                                     font-family: "monospace";
                                     vertical-alignment: center;
                                 }
                             }
+
+                            // The bar shows the live level filling from the left
+                            // and a draggable threshold. Anything below the
+                            // threshold is muted, which is how Discord's input
+                            // sensitivity works.
                             Rectangle {
-                                height: 10px;
-                                border-radius: 5px;
-                                background: Tokens.surface-3;
-                                clip: true;
+                                height: 22px;
                                 Rectangle {
-                                    x: 0px;
+                                    y: 4px;
+                                    height: 14px;
+                                    width: 100%;
+                                    border-radius: 7px;
+                                    background: Tokens.surface-3;
+                                    clip: true;
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width * root.mic-fill;
+                                        height: 100%;
+                                        border-radius: 7px;
+                                        background: root.mic-peak-db > -6.0
+                                            ? Tokens.warn
+                                            : (root.mic-peak-db < -40.0 ? Tokens.faint : Tokens.success);
+                                    }
+                                    // The muted side of the gate, so the direction
+                                    // reads at a glance: everything left of the
+                                    // marker is cut.
+                                    if root.mic-gate-db > -59.5 : Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width * ((root.mic-gate-db + 60.0) / 60.0);
+                                        height: 100%;
+                                        background: rgba(0, 0, 0, 0.55);
+                                    }
+                                }
+                                Rectangle {
+                                    x: clamp(parent.width * ((root.mic-gate-db + 60.0) / 60.0) - 3px, 0px, parent.width - 6px);
                                     y: 0px;
-                                    width: parent.width * root.mic-fill;
-                                    height: 100%;
-                                    border-radius: 5px;
-                                    background: root.mic-peak-db > -6.0
-                                        ? Tokens.warn
-                                        : (root.mic-peak-db < -40.0 ? Tokens.faint : Tokens.accent);
+                                    width: 6px;
+                                    height: 22px;
+                                    border-radius: 3px;
+                                    background: Tokens.text;
+                                    border-width: 1px;
+                                    border-color: Tokens.bg;
+                                }
+                                gate-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    enabled: root.record-mic;
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down
+                                            && event.button == PointerEventButton.left) {
+                                            root.gate-dragging = true;
+                                            root.mic-gate-db = clamp(
+                                                -60.0 + (self.mouse-x / self.width) * 60.0,
+                                                -60.0,
+                                                -6.0,
+                                            );
+                                            return EventResult.accept;
+                                        }
+                                        // While the press is held, every move
+                                        // updates the marker: relying on
+                                        // `pressed` alone stopped the drag after
+                                        // the first event.
+                                        if (event.kind == PointerEventKind.move && root.gate-dragging) {
+                                            root.mic-gate-db = clamp(
+                                                -60.0 + (self.mouse-x / self.width) * 60.0,
+                                                -60.0,
+                                                -6.0,
+                                            );
+                                            return EventResult.accept;
+                                        }
+                                        if (event.kind == PointerEventKind.up && root.gate-dragging) {
+                                            root.gate-dragging = false;
+                                            root.mic-gate-db-changed(root.mic-gate-db);
+                                            return EventResult.accept;
+                                        }
+                                        return EventResult.reject;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 24px;
+                                Toggle {
+                                    on: root.mic-gate-db > -59.5;
+                                    clicked => {
+                                        if (root.mic-gate-db > -59.5) {
+                                            root.mic-gate-db = -60.0;
+                                        } else if (root.mic-peak-db > -59.0) {
+                                            // Start below the current input, so
+                                            // enabling the gate never mutes the
+                                            // voice that is speaking right now.
+                                            root.mic-gate-db = clamp(
+                                                root.mic-peak-db - 8.0,
+                                                -60.0,
+                                                -20.0,
+                                            );
+                                        } else {
+                                            root.mic-gate-db = -45.0;
+                                        }
+                                        root.mic-gate-db-changed(root.mic-gate-db);
+                                    }
+                                }
+                                Text {
+                                    text: "Noise gate";
+                                    color: Tokens.muted;
+                                    font-size: 11.5px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: !root.mic-level-live
+                                        ? "measuring…"
+                                        : (root.mic-peak-db <= -59.0
+                                            ? (root.mic-noise-suppression ? "quiet" : "no signal")
+                                            : "\{round(root.mic-peak-db)} dB");
+                                    color: Tokens.faint;
+                                    font-size: 11px;
+                                    font-family: "monospace";
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    horizontal-alignment: right;
                                 }
                             }
                             Text {
-                                text: !root.mic-level-live
-                                    ? "Measuring the microphone…"
-                                    : (root.mic-peak-db <= -59.0
-                                        ? "No microphone signal. Check the system input volume and the device above."
-                                        : (root.mic-peak-db < -40.0
-                                            ? "Very quiet. Raise the system input volume, or the microphone volume above."
-                                            : "Speak normally; the bar should move with your voice."));
+                                text: root.mic-gate-db <= -59.5
+                                    ? "Drag the marker to mute anything quieter than it."
+                                    : "Anything below the marker is muted. Drag it until your background noise disappears but your voice still shows.";
                                 color: Tokens.faint;
                                 font-size: 11px;
                                 wrap: word-wrap;
@@ -831,7 +1005,7 @@ export component SettingsScreen inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                                 Text {
-                                    text: "Runs the microphone through WebRTC's noise suppressor, which helps with fans, hum and keyboard noise. Restarts the buffer when switched.";
+                                    text: "Runs the microphone through RNNoise, a neural denoiser that removes keyboards, fans and rustling. Restarts the buffer when switched.";
                                     color: Tokens.muted;
                                     font-size: 11.5px;
                                     wrap: word-wrap;
@@ -1153,6 +1327,95 @@ export component SettingsScreen inherits Rectangle {
                         self-test-steps: root.self-test-steps;
                         self-test-artifacts: root.self-test-artifacts;
                         run-self-test => { root.run-self-test(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // The microphone picker's menu. Its position is computed from the control
+    // when it opens, so it always lands under the row.
+    // The microphone picker. A full-window popup with the card at the control's
+    // position, the same shape as the running-program picker, which receives
+    // clicks reliably. A popup with its own small geometry did not: it drew in
+    // the right place but its options never took the click.
+    // The microphone picker, built exactly like the running-program picker:
+    // a full-window popup, a dimmed backdrop and the card placed by layouts.
+    // Absolute positioning inside a popup drew the card but its rows did not
+    // receive clicks.
+    device-popup := PopupWindow {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.25);
+
+            popup-scrim := TouchArea {
+                clicked => { device-popup.close(); }
+            }
+
+            VerticalLayout {
+                padding-top: clamp(root.device-menu-y, 8px, root.height - (root.mic-devices.length * 30px + 20px));
+                padding-left: clamp(root.device-menu-x, 8px, root.width - 368px);
+                alignment: start;
+
+                Rectangle {
+                    width: 360px;
+                    height: root.mic-devices.length * 30px + 12px;
+                    border-radius: 12px;
+                    background: Tokens.surface;
+                    border-width: 1px;
+                    border-color: Tokens.border-strong;
+                    drop-shadow-blur: 18px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: rgba(0, 0, 0, 0.45);
+                    clip: true;
+
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 0px;
+                        for device[i] in root.mic-devices : Rectangle {
+                            height: 30px;
+                            border-radius: 7px;
+                            background: device-opt.has-hover ? Tokens.surface-2 : transparent;
+                            Text {
+                                x: 10px;
+                                width: parent.width - 34px;
+                                height: 100%;
+                                text: device;
+                                color: i == root.mic-device-index ? Tokens.accent : Tokens.text;
+                                font-size: 12.5px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if i == root.mic-device-index : Path {
+                                x: parent.width - 24px;
+                                y: 8px;
+                                width: 13px;
+                                height: 13px;
+                                viewbox-width: 24.0;
+                                viewbox-height: 24.0;
+                                commands: "M5 12l5 5 10-10";
+                                fill: transparent;
+                                stroke: Tokens.accent;
+                                stroke-width: 2.5px;
+                            }
+                            device-opt := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    // Report first: closing the popup tears the
+                                    // element tree down, and a callback called
+                                    // after close never reached Rust.
+                                    root.mic-device-selected(i);
+                                    device-popup.close();
+                                }
+                            }
+                        }
                     }
                 }
             }

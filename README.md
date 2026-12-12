@@ -200,3 +200,7 @@ path without the portal.
 Shmingus Clips is proprietary software. Copyright (c) 2026 Shmingus.net. All
 rights reserved. It may not be copied, modified or distributed without written
 permission. See [`LICENSE`](LICENSE).
+
+The microphone denoiser is `nnnoiseless` (BSD-3-Clause, a Rust port of RNNoise),
+statically linked. Its required notice is in
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) and ships inside the AppImage.

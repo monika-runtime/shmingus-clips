@@ -812,9 +812,9 @@ fn summary(clips: &[Clip]) -> String {
 
 fn encoder_label(encoder: EncoderKind) -> &'static str {
     match encoder {
-        EncoderKind::Auto => "Auto encoder",
-        EncoderKind::Nvenc => "NVENC encoder",
-        EncoderKind::X264 => "x264 encoder",
+        EncoderKind::Auto => "Auto",
+        EncoderKind::Nvenc => "NVENC H.264",
+        EncoderKind::X264 => "x264",
     }
 }
 
@@ -854,6 +854,23 @@ fn apply_audio_devices(ui: &AppWindow, view: &SettingsView) {
 }
 
 /// Push a settings snapshot into the interface.
+
+/// Rebuild the meter with the current processing, when the Audio page is the
+/// one on screen. The bar must show what the recording path produces.
+fn restart_meter_if_visible(ui: &AppWindow, view: &SettingsView) {
+    if ui.get_route() != 2 || ui.get_settings_section() != 1 {
+        return;
+    }
+    let _ = crate::backend::settings::stop_monitor();
+    if let Err(error) = crate::backend::settings::start_mic_monitor(
+        view.mic_device.clone(),
+        view.mic_noise_suppression,
+        view.mic_noise_suppression_level,
+    ) {
+        eprintln!("the microphone meter could not restart: {error}");
+    }
+}
+
 fn apply_settings(ui: &AppWindow, view: &SettingsView) {
     let width = if view.max_width == 0 { 1920 } else { view.max_width };
     let height = ((width as f32) * 9.0 / 16.0).round() as u32;
@@ -885,6 +902,7 @@ fn apply_settings(ui: &AppWindow, view: &SettingsView) {
     ui.set_mic_volume(view.mic_volume);
     ui.set_mic_auto_gain(view.mic_auto_gain);
     ui.set_mic_noise_suppression(view.mic_noise_suppression);
+    ui.set_mic_gate_db(view.mic_gate_db);
     ui.set_start_buffer_on_launch(view.start_buffer_on_launch);
     let games: Vec<CustomGameEntry> = view
         .custom_games
@@ -1253,6 +1271,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     crate::backend::runtime::startup_guard_begin();
     crate::backend::runtime::prepare();
 
+    // Diagnostic: check the microphone meter without the window.
+    if std::env::args().any(|arg| arg == "--mic-probe") {
+        println!("devices: {:?}", crate::backend::settings::list_devices());
+        match crate::backend::settings::start_mic_monitor(None, true, 2) {
+            Ok(()) => println!("monitor started"),
+            Err(error) => {
+                println!("monitor error: {error}");
+                return Ok(());
+            }
+        }
+        for _ in 0..16 {
+            std::thread::sleep(Duration::from_millis(250));
+            println!("level: {:?}", crate::backend::settings::mic_level());
+        }
+        crate::backend::settings::stop_monitor();
+        return Ok(());
+    }
+
     let backend = Rc::new(RefCell::new(Backend::new()));
     let settings = backend.borrow().view();
     let clips = crate::backend::library::load_clips();
@@ -1281,8 +1317,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let _ = slint::set_xdg_app_id(crate::backend::runtime::APP_ID);
     let ui = AppWindow::new()?;
+    // The call needs a Slint context, which only exists once the component is
+    // created. Setting it before that failed silently, and the window then took
+    // its app id from the executable name (`shmingus-slint`), which no desktop
+    // entry matches, so KWin drew a generic icon in the window menu.
+    if let Err(error) = slint::set_xdg_app_id(crate::backend::runtime::APP_ID) {
+        eprintln!("could not set the XDG app id: {error}");
+    }
     ui.set_version(format!("v{}", env!("CARGO_PKG_VERSION")).into());
     let theme = backend.borrow().settings.theme();
     ui.invoke_apply_theme(theme as i32);
@@ -1419,18 +1461,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|value| value.parse::<i32>().ok())
         {
             ui.set_settings_section(section);
+            // Opening straight on the Audio page has to start the meter the
+            // same way the sidebar does, or the sensitivity bar reads
+            // "no signal" forever.
+            if section == 1 {
+                let view = backend.borrow().view();
+                apply_audio_devices(&ui, &view);
+                if let Err(error) =
+                    crate::backend::settings::start_mic_monitor(
+                        view.mic_device.clone(),
+                        view.mic_noise_suppression,
+                        view.mic_noise_suppression_level,
+                    )
+                {
+                    eprintln!("the microphone meter could not start: {error}");
+                }
+            }
         }
     }
 
     // Navigation --------------------------------------------------------------
 
     let weak = ui.as_weak();
+    let shared = backend.clone();
     ui.on_navigate(move |route| {
         if let Some(ui) = weak.upgrade() {
             ui.set_route(route);
             if route != 2 {
                 crate::backend::settings::stop_monitor();
                 ui.set_mic_level_live(false);
+            } else if ui.get_settings_section() == 1 {
+                // Coming back to Settings that was left on the Audio page does
+                // not go through the sidebar handler, so the meter has to be
+                // restarted here or the bar freezes.
+                let view = shared.borrow().view();
+                apply_audio_devices(&ui, &view);
+                if let Err(error) = crate::backend::settings::start_mic_monitor(
+                    view.mic_device.clone(),
+                    view.mic_noise_suppression,
+                    view.mic_noise_suppression_level,
+                ) {
+                    eprintln!("the microphone meter could not start: {error}");
+                }
+                ui.set_mic_level_live(true);
             }
         }
     });
@@ -1448,7 +1521,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if section == 1 {
             let view = shared.borrow().view();
             apply_audio_devices(&ui, &view);
-            let _ = crate::backend::settings::start_mic_monitor(view.mic_device.clone());
+            if let Err(error) =
+                crate::backend::settings::start_mic_monitor(
+                    view.mic_device.clone(),
+                    view.mic_noise_suppression,
+                    view.mic_noise_suppression_level,
+                )
+            {
+                eprintln!("the microphone meter could not start: {error}");
+            }
             ui.set_mic_level_live(true);
         } else {
             crate::backend::settings::stop_monitor();
@@ -2128,12 +2209,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = ui.as_weak();
         let shared = backend.clone();
+        ui.on_mic_gate_db_changed(move |value| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut backend = shared.borrow_mut();
+            if backend.settings.set_mic_gate_db(value).is_ok() {
+                let view = backend.view();
+                apply_settings(&ui, &view);
+            }
+            // Live: no pipeline restart while the marker is dragged.
+            if let Err(error) = crate::backend::capture::set_mic_gate_db(value) {
+                ui.set_library_status(format!("Could not set the microphone gate: {error}").into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = backend.clone();
         ui.on_mic_noise_suppression_changed(move |value| {
             let Some(ui) = weak.upgrade() else { return };
             let mut backend = shared.borrow_mut();
             if backend.settings.set_mic_noise_suppression(value).is_ok() {
                 let view = backend.view();
                 apply_settings(&ui, &view);
+                restart_meter_if_visible(&ui, &view);
             }
         });
     }
@@ -2182,7 +2280,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 apply_audio_devices(&ui, &view);
                 if ui.get_settings_section() == 1 {
                     let _ = crate::backend::settings::stop_monitor();
-                    let _ = crate::backend::settings::start_mic_monitor(view.mic_device.clone());
+                    let _ = crate::backend::settings::start_mic_monitor(
+                        view.mic_device.clone(),
+                        view.mic_noise_suppression,
+                        view.mic_noise_suppression_level,
+                    );
                 }
             }
         });
@@ -2819,9 +2921,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mic_timer = slint::Timer::default();
     {
         let weak = ui.as_weak();
+        let shared_backend = backend.clone();
         mic_timer.start(
             slint::TimerMode::Repeated,
-            Duration::from_millis(120),
+            Duration::from_millis(60),
             move || {
                 let Some(ui) = weak.upgrade() else { return };
                 let live = ui.get_route() == 2 && ui.get_settings_section() == 1;
@@ -2830,8 +2933,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 if let Some(level) = crate::backend::settings::mic_level() {
-                    ui.set_mic_rms_db(level.rms_db);
-                    ui.set_mic_peak_db(level.peak_db);
+                    // Show the track as it will be recorded: the meter reads
+                    // the raw source, so apply the microphone volume here.
+                    let gain_db = {
+                        let volume = shared_backend.borrow().view().mic_volume.max(0.0001);
+                        20.0 * volume.log10()
+                    };
+                    ui.set_mic_rms_db(level.rms_db + gain_db);
+                    ui.set_mic_peak_db(level.peak_db + gain_db);
                 }
             },
         );

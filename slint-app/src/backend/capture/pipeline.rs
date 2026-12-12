@@ -44,6 +44,11 @@ pub struct AudioBranch {
     pub enabled: bool,
     /// Experimental: clean the microphone with WebRTC's noise suppressor.
     pub noise_suppression: bool,
+    /// 0 low, 1 moderate, 2 high, 3 very high.
+    pub noise_suppression_level: u8,
+    /// Gate threshold in dBFS: quieter input is muted. None leaves the track
+    /// open.
+    pub gate_db: Option<f32>,
 }
 
 pub enum VideoSource {
@@ -71,7 +76,7 @@ pub struct PipelineSpec {
 
 #[derive(Debug, Clone)]
 pub struct PipelineInfo {
-    /// "NVENC H.264 (hardware)" / "x264 (software)".
+    /// "NVENC H.264" or "x264", matching the encoder options.
     pub encoder_label: String,
     pub hardware_encoding: bool,
 }
@@ -82,6 +87,7 @@ enum Command {
     SplitNow,
     SetMic(bool),
     SetDesktop(bool),
+    SetGate(Option<f32>),
     SetVolumes {
         desktop: Option<f32>,
         mic: Option<f32>,
@@ -163,6 +169,11 @@ impl RunningPipeline {
         self.send(Command::SetDesktop(enabled))
     }
 
+    /// Change the microphone gate threshold without restarting the pipeline.
+    pub fn set_mic_gate(&self, gate_db: Option<f32>) -> Result<()> {
+        self.send(Command::SetGate(gate_db))
+    }
+
     pub fn set_volumes(&self, desktop: Option<f32>, mic: Option<f32>) -> Result<()> {
         self.send(Command::SetVolumes { desktop, mic })
     }
@@ -216,6 +227,8 @@ fn pipeline_thread(
         sink,
         desktop_volume,
         mic_volume,
+        mic_level,
+        bridges,
         info,
     } = built;
 
@@ -254,6 +267,15 @@ fn pipeline_thread(
         return;
     }
 
+    // The pipeline is playing; start a denoising thread for each bridge.
+    let mut denoisers: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    for bridge in bridges {
+        match super::denoise::spawn(&bridge) {
+            Ok(handle) => denoisers.push(handle),
+            Err(error) => log::warn!("could not start the denoiser: {error}"),
+        }
+    }
+
     let mut mic_gain = spec
         .mic_audio
         .as_ref()
@@ -264,6 +286,8 @@ fn pipeline_thread(
         .as_ref()
         .map(|branch| branch.enabled)
         .unwrap_or(false);
+    let mut mic_gate_db = spec.mic_audio.as_ref().and_then(|branch| branch.gate_db);
+    let mut mic_open = true;
     let mut desktop_gain = spec
         .desktop_audio
         .as_ref()
@@ -295,6 +319,39 @@ fn pipeline_thread(
                         log::info!("capture pipeline reached EOS");
                         running = false;
                     }
+                    gst::MessageView::Element(element) => {
+                        if let Some(structure) = element.structure() {
+                            // Only the microphone's own probe may open or close
+                            // the gate. The desktop branch posts level messages
+                            // too, and a quiet desktop was closing the mic.
+                            let from_mic = match (element.src(), mic_level.as_ref()) {
+                                (Some(src), Some(probe)) => src == probe,
+                                _ => false,
+                            };
+                            if structure.name() == "level" && from_mic {
+                                if let (Some(gate), Some(volume)) = (mic_gate_db, mic_volume.as_ref())
+                                {
+                                    if let Some(peak) = peak_db(structure) {
+                                        let gate = gate as f64;
+                                        // 4 dB of hysteresis keeps the gate
+                                        // from chattering at the threshold.
+                                        let open = if mic_open {
+                                            peak > gate - 4.0
+                                        } else {
+                                            peak > gate
+                                        };
+                                        mic_open = open;
+                                        if mic_enabled {
+                                            volume.set_property(
+                                                "volume",
+                                                if open { mic_gain } else { 0.0 },
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     gst::MessageView::Warning(warning) => {
                         log::warn!(
                             "capture pipeline warning from {:?}: {} ({})",
@@ -320,8 +377,21 @@ fn pipeline_thread(
                 Ok(Command::SetMic(enabled)) => {
                     mic_enabled = enabled;
                     if let Some(volume) = mic_volume.as_ref() {
-                        let gain = if enabled { mic_gain } else { 0.0 };
+                        let gain = if enabled && (mic_open || mic_gate_db.is_none()) {
+                            mic_gain
+                        } else {
+                            0.0
+                        };
                         volume.set_property("volume", gain);
+                    }
+                }
+                Ok(Command::SetGate(gate)) => {
+                    mic_gate_db = gate;
+                    mic_open = true;
+                    if mic_enabled {
+                        if let Some(volume) = mic_volume.as_ref() {
+                            volume.set_property("volume", mic_gain);
+                        }
                     }
                 }
                 Ok(Command::SetDesktop(enabled)) => {
@@ -347,7 +417,8 @@ fn pipeline_thread(
                         mic_gain = gain as f64;
                         if mic_enabled {
                             if let Some(volume) = mic_volume.as_ref() {
-                                volume.set_property("volume", mic_gain);
+                                let open = mic_open || mic_gate_db.is_none();
+                                volume.set_property("volume", if open { mic_gain } else { 0.0 });
                             }
                         }
                     }
@@ -363,6 +434,9 @@ fn pipeline_thread(
 
     log::info!("stopping the capture pipeline");
     drain_and_stop(&pipeline, bus.as_ref());
+    for handle in denoisers {
+        let _ = handle.join();
+    }
     finished.store(true, Ordering::SeqCst);
     log::debug!("capture pipeline stopped");
     drop(spec); // keeps the PipeWire fd open until the elements are gone
@@ -398,6 +472,11 @@ struct Built {
     sink: gst::Element,
     desktop_volume: Option<gst::Element>,
     mic_volume: Option<gst::Element>,
+    /// The level probe on the microphone branch. The desktop branch has one
+    /// too, and its messages must not drive the microphone gate.
+    mic_level: Option<gst::Element>,
+    /// The denoiser bridges to start once the pipeline plays.
+    bridges: Vec<super::denoise::Bridge>,
     info: PipelineInfo,
 }
 
@@ -507,31 +586,55 @@ fn build(spec: &PipelineSpec) -> Result<Built> {
     // --- audio -----------------------------------------------------------
     let mut desktop_volume = None;
     let mut mic_volume = None;
+    let mut mic_level = None;
+    let mut bridges = Vec::new();
     let mut audio_index = 0u32;
     for (branch, role) in [
         (spec.desktop_audio.as_ref(), "desktop"),
         (spec.mic_audio.as_ref(), "mic"),
     ] {
         let Some(branch) = branch else { continue };
-        let (chain, volume) = audio_chain(branch)?;
-        pipeline.add_many(chain.iter()).map_err(|error| {
-            format!("could not build the audio pipeline: {error}")
-        })?;
-        gst::Element::link_many(chain.iter())
+        let chain = audio_chain(branch)?;
+        pipeline
+            .add_many(chain.head.iter())
+            .map_err(|error| format!("could not build the {role} audio pipeline: {error}"))?;
+        pipeline
+            .add_many(chain.tail.iter())
+            .map_err(|error| format!("could not build the {role} audio pipeline: {error}"))?;
+        gst::Element::link_many(chain.head.iter())
             .map_err(|error| format!("could not link the {role} audio: {error}"))?;
+        if !chain.tail.is_empty() {
+            gst::Element::link_many(chain.tail.iter())
+                .map_err(|error| format!("could not link the {role} audio: {error}"))?;
+        }
+        let last = chain.tail.last().or(chain.head.last());
         let pad_name = format!("audio_{audio_index}");
         let pad = sink
             .request_pad_simple(&pad_name)
             .ok_or_else(|| format!("splitmuxsink has no {pad_name} pad"))?;
-        chain
-            .last()
+        last
             .and_then(|element| element.static_pad("src"))
             .ok_or_else(|| format!("{role} queue has no source pad"))?
             .link(&pad)
             .map_err(|error| format!("could not link {role} audio: {error:?}"))?;
+        if let Some(bridge) = chain.bridge {
+            bridges.push(bridge);
+        }
         match role {
-            "desktop" => desktop_volume = Some(volume),
-            _ => mic_volume = Some(volume),
+            "desktop" => desktop_volume = Some(chain.volume),
+            _ => {
+                mic_volume = Some(chain.volume);
+                let all: Vec<&gst::Element> = chain.head.iter().chain(chain.tail.iter()).collect();
+                mic_level = all
+                    .iter()
+                    .find(|element| {
+                        element
+                            .factory()
+                            .map(|factory| factory.name() == "level")
+                            .unwrap_or(false)
+                    })
+                    .map(|element| (*element).clone());
+            }
         }
         audio_index += 1;
     }
@@ -541,6 +644,8 @@ fn build(spec: &PipelineSpec) -> Result<Built> {
         sink,
         desktop_volume,
         mic_volume,
+        mic_level,
+        bridges,
         info: PipelineInfo {
             encoder_label: encoder.label.to_string(),
             hardware_encoding: encoder.hardware,
@@ -548,7 +653,30 @@ fn build(spec: &PipelineSpec) -> Result<Built> {
     })
 }
 
-fn audio_chain(branch: &AudioBranch) -> Result<(Vec<gst::Element>, gst::Element)> {
+
+/// Loudest channel in a `level` message, in dBFS.
+fn peak_db(structure: &gst::StructureRef) -> Option<f64> {
+    let peaks = structure.get::<gst::glib::ValueArray>("peak").ok()?;
+    peaks
+        .as_slice()
+        .iter()
+        .filter_map(|value| value.get::<f64>().ok())
+        .fold(None, |loudest: Option<f64>, db| {
+            Some(loudest.map_or(db, |current| current.max(db)))
+        })
+}
+
+/// One audio branch, split at the denoiser bridge when there is one: `head`
+/// ends at the `appsink`, `tail` starts at the `appsrc`, and the caller links
+/// each part on its own.
+struct AudioChain {
+    head: Vec<gst::Element>,
+    tail: Vec<gst::Element>,
+    bridge: Option<super::denoise::Bridge>,
+    volume: gst::Element,
+}
+
+fn audio_chain(branch: &AudioBranch) -> Result<AudioChain> {
     let source = match &branch.source {
         AudioSource::Pulse { device } => {
             let source = element("pulsesrc")?;
@@ -569,34 +697,52 @@ fn audio_chain(branch: &AudioBranch) -> Result<(Vec<gst::Element>, gst::Element)
     encoder.set_property("bitrate", 192_000i32);
     let queue = element("queue")?;
 
-    let mut chain = vec![source, volume.clone(), convert, resample];
+    let mut head = vec![source, convert, resample];
+    let mut tail: Vec<gst::Element> = Vec::new();
+    let mut bridge = None;
 
     if branch.noise_suppression {
-        // webrtcdsp only takes S16LE interleaved or F32LE non-interleaved, so
-        // convert for it and back again afterwards.
-        match element("webrtcdsp") {
-            Ok(dsp) => {
-                dsp.set_property("noise-suppression", true);
-                dsp.set_property("echo-cancel", false);
-                dsp.set_property("gain-control", false);
-                chain.push(capsfilter(
-                    gst::Caps::builder("audio/x-raw")
-                        .field("format", "S16LE")
-                        .field("layout", "interleaved")
-                        .field("rate", 48_000i32)
-                        .field("channels", 2i32)
-                        .build(),
-                )?);
-                chain.push(dsp);
-                chain.push(element("audioconvert")?);
-            }
-            Err(error) => log::warn!(
-                "microphone noise suppression is unavailable on this system: {error}"
-            ),
-        }
+        // RNNoise takes mono 48 kHz, so downmix before the bridge and let the
+        // converter after it put the microphone back into the stereo layout
+        // the encoder expects.
+        head.push(capsfilter(
+            gst::Caps::builder("audio/x-raw")
+                .field("format", "F32LE")
+                .field("layout", "interleaved")
+                .field("rate", 48_000i32)
+                .field("channels", 1i32)
+                .build(),
+        )?);
+        let built = super::denoise::bridge()?;
+        head.push(built.sink.clone());
+        tail.push(built.src.clone());
+        tail.push(element("audioconvert")?);
+        tail.push(capsfilter(
+            gst::Caps::builder("audio/x-raw")
+                .field("format", "F32LE")
+                .field("layout", "interleaved")
+                .field("rate", 48_000i32)
+                .field("channels", 2i32)
+                .build(),
+        )?);
+        bridge = Some(built);
     }
 
-    chain.push(capsfilter(
+    // The probe measures the signal the gate is about to judge: after the
+    // denoiser, before the volume the gate controls.
+    let level = element("level")?;
+    level.set_property("post-messages", true);
+    level.set_property("interval", 50_000_000u64);
+
+    let tail_is_used = !tail.is_empty();
+    let mut active = if tail_is_used {
+        std::mem::take(&mut tail)
+    } else {
+        std::mem::take(&mut head)
+    };
+    active.push(level);
+    active.push(volume.clone());
+    active.push(capsfilter(
         gst::Caps::builder("audio/x-raw")
             .field("format", "F32LE")
             .field("layout", "interleaved")
@@ -604,10 +750,20 @@ fn audio_chain(branch: &AudioBranch) -> Result<(Vec<gst::Element>, gst::Element)
             .field("channels", 2i32)
             .build(),
     )?);
-    chain.push(encoder);
-    chain.push(queue);
+    active.push(encoder);
+    active.push(queue);
+    if tail_is_used {
+        tail = active;
+    } else {
+        head = active;
+    }
 
-    Ok((chain, volume))
+    Ok(AudioChain {
+        head,
+        tail,
+        bridge,
+        volume,
+    })
 }
 
 fn element(factory: &str) -> Result<gst::Element> {
@@ -638,7 +794,7 @@ fn choose_encoder(kind: EncoderKind) -> Result<Encoder> {
     if nvenc {
         return Ok(Encoder {
             factory: "nvh264enc",
-            label: "NVENC H.264 (hardware)",
+            label: "NVENC H.264",
             hardware: true,
         });
     }
@@ -648,7 +804,7 @@ fn choose_encoder(kind: EncoderKind) -> Result<Encoder> {
         }
         return Ok(Encoder {
             factory: "x264enc",
-            label: "x264 (software)",
+            label: "x264",
             hardware: false,
         });
     }

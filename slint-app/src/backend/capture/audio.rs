@@ -163,9 +163,13 @@ static LEVEL: RwLock<Option<MicLevel>> = RwLock::new(None);
 /// Start streaming the selected microphone's level in the background. Calling
 /// it again replaces the previous meter. `device` is a PulseAudio/PipeWire
 /// source name; `None` asks for the server default.
-pub fn start_monitor(device: Option<String>) -> Result<()> {
+pub fn start_monitor(
+    device: Option<String>,
+    noise_suppression: bool,
+    suppression_level: u8,
+) -> Result<()> {
     stop_monitor();
-    let probe = LevelProbe::build(device.as_deref())?;
+    let probe = LevelProbe::build(device.as_deref(), noise_suppression, suppression_level)?;
     probe.start()?;
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -220,10 +224,15 @@ struct LevelStats {
 struct LevelProbe {
     pipeline: gst::Pipeline,
     stats: Arc<Mutex<LevelStats>>,
+    bridge: Option<super::denoise::Bridge>,
 }
 
 impl LevelProbe {
-    fn build(device: Option<&str>) -> Result<Self> {
+    fn build(
+        device: Option<&str>,
+        noise_suppression: bool,
+        suppression_level: u8,
+    ) -> Result<Self> {
         gst::init().map_err(|error| {
             BackendError::Message(format!("could not initialise GStreamer: {error}"))
         })?;
@@ -260,19 +269,67 @@ impl LevelProbe {
             .map_err(|error| BackendError::Message(format!("capsfilter is unavailable: {error}")))?;
         let sink = gst::ElementFactory::make("fakesink")
             .property("sync", false)
+            // The denoiser's appsrc has no data until the sink is playing, so
+            // the sink must not hold preroll open waiting for it.
+            .property("async", false)
             .build()
             .map_err(|error| BackendError::Message(format!("fakesink is unavailable: {error}")))?;
 
+        // The meter has to hear what the recording hears, so it runs the same
+        // suppressor in front of the probe.
+        let _ = suppression_level;
+        let mut head = vec![src, convert, resample];
+        let mut tail: Vec<gst::Element> = Vec::new();
+        let mut bridge = None;
+        if noise_suppression {
+            // Same processing as the recording path: RNNoise on mono 48 kHz,
+            // then back to the stereo layout.
+            head.push(
+                gst::ElementFactory::make("capsfilter")
+                    .property(
+                        "caps",
+                        gst::Caps::builder("audio/x-raw")
+                            .field("format", "F32LE")
+                            .field("layout", "interleaved")
+                            .field("rate", 48_000i32)
+                            .field("channels", 1i32)
+                            .build(),
+                    )
+                    .build()
+                    .map_err(|error| {
+                        BackendError::Message(format!("capsfilter is unavailable: {error}"))
+                    })?,
+            );
+            let built = super::denoise::bridge()
+                .map_err(|error| BackendError::Message(format!("denoiser: {error}")))?;
+            head.push(built.sink.clone());
+            tail.push(built.src.clone());
+            tail.push(gst::ElementFactory::make("audioconvert").build().map_err(
+                |error| BackendError::Message(format!("audioconvert is unavailable: {error}")),
+            )?);
+            tail.push(caps);
+            tail.push(sink.clone());
+            bridge = Some(built);
+        } else {
+            head.push(caps);
+            head.push(sink.clone());
+        }
+
         let pipeline = gst::Pipeline::new();
-        pipeline
-            .add_many([&src, &convert, &resample, &caps, &sink])
-            .map_err(|error| {
-                BackendError::Message(format!("could not build the microphone meter: {error}"))
-            })?;
-        gst::Element::link_many([&src, &convert, &resample, &caps, &sink]).map_err(|error| {
+        pipeline.add_many(head.iter()).map_err(|error| {
+            BackendError::Message(format!("could not build the microphone meter: {error}"))
+        })?;
+        pipeline.add_many(tail.iter()).map_err(|error| {
+            BackendError::Message(format!("could not build the microphone meter: {error}"))
+        })?;
+        gst::Element::link_many(head.iter()).map_err(|error| {
             BackendError::Message(format!("could not link the microphone meter: {error}"))
         })?;
-
+        if !tail.is_empty() {
+            gst::Element::link_many(tail.iter()).map_err(|error| {
+                BackendError::Message(format!("could not link the microphone meter: {error}"))
+            })?;
+        }
         let stats = Arc::new(Mutex::new(LevelStats::default()));
         let sink_pad = sink.static_pad("sink").ok_or_else(|| {
             BackendError::Message("the microphone meter has no sink pad".into())
@@ -294,7 +351,11 @@ impl LevelProbe {
             gst::PadProbeReturn::Ok
         });
 
-        Ok(Self { pipeline, stats })
+        Ok(Self {
+            pipeline,
+            stats,
+            bridge,
+        })
     }
 
     fn start(&self) -> Result<()> {
@@ -303,6 +364,14 @@ impl LevelProbe {
             .map_err(|error| {
                 BackendError::Message(format!("could not start the microphone meter: {error}"))
             })?;
+        // Wait until the pipeline is actually playing before the denoiser
+        // pulls from the sink.
+        let _ = self.pipeline.state(gst::ClockTime::from_seconds(2));
+        if let Some(bridge) = self.bridge.as_ref() {
+            if let Err(error) = super::denoise::spawn(bridge) {
+                log::warn!("could not start the metering denoiser: {error}");
+            }
+        }
         Ok(())
     }
 

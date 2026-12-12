@@ -1,6 +1,6 @@
 [package]
 name = "shmingus-slint"
-version = "0.6.11"
+version = "0.6.12"
 edition = "2024"
 description = "Native Slint interface for Shmingus Clips"
 license-file = "../LICENSE"
@@ -28,6 +28,7 @@ gstreamer-app = "0.25"
 # runtimes at once, so the default `tokio` feature must stay off.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 zbus = "5"
+nnnoiseless = "0.5.2"
 
 [build-dependencies]
 slint-build = "1.19"

@@ -12,6 +12,7 @@
 pub mod audio;
 pub mod clip;
 pub mod config;
+pub mod denoise;
 pub mod events;
 pub mod media;
 pub mod pipeline;
@@ -142,6 +143,12 @@ pub fn set_desktop_enabled(enabled: bool) -> Result<()> {
     send(Command::SetDesktop(enabled))
 }
 
+/// Set the microphone gate threshold (None turns it off) without restarting.
+pub fn set_mic_gate_db(gate_db: f32) -> Result<()> {
+    let gate = (gate_db > -59.5).then_some(gate_db.clamp(-60.0, -6.0));
+    send(Command::SetGate(gate))
+}
+
 /// Re-read the settings file and restart the pipeline when a capture field
 /// changed (fps, bitrate, encoder, width, audio selection or monitor). Volumes
 /// and the mic mute state are applied live.
@@ -176,6 +183,7 @@ enum Command {
     ToggleMic,
     SetMic(bool),
     SetDesktop(bool),
+    SetGate(Option<f32>),
     ApplySettings,
 }
 
@@ -297,6 +305,13 @@ impl Engine {
             Command::ToggleMic => self.toggle_mic().await,
             Command::SetMic(enabled) => self.set_mic(enabled).await,
             Command::SetDesktop(enabled) => self.set_desktop_audio(enabled).await,
+            Command::SetGate(gate) => {
+                if let Some(session) = self.session.as_mut() {
+                    if let Err(error) = session.pipeline.set_mic_gate(gate) {
+                        log::warn!("could not set the microphone gate: {error}");
+                    }
+                }
+            }
             Command::ApplySettings => self.apply_settings().await,
         }
     }
@@ -674,6 +689,8 @@ impl Engine {
             volume: settings.audio.desktop_volume,
             enabled: settings.audio.desktop_enabled,
             noise_suppression: false,
+            noise_suppression_level: 0,
+            gate_db: None,
         });
         let mic_device = settings
             .audio
@@ -691,6 +708,9 @@ impl Engine {
                 volume: settings.audio.mic_volume,
                 enabled: settings.audio.mic_enabled,
                 noise_suppression: settings.audio.mic_noise_suppression,
+                noise_suppression_level: settings.audio.mic_noise_suppression_level,
+                gate_db: (settings.audio.mic_gate_db > -59.5)
+                    .then_some(settings.audio.mic_gate_db),
             });
 
         let spec = pipeline::PipelineSpec {

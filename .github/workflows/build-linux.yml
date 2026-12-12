@@ -83,6 +83,8 @@ jobs:
           mkdir -p SlintAppDir/usr/bin release
           cp slint-app/target/release/shmingus-slint SlintAppDir/usr/bin/shmingus-slint
           cp src-tauri/icons/128x128.png SlintAppDir/shmingus.png
+          mkdir -p SlintAppDir/usr/share/doc/shmingus-clips
+          cp THIRD-PARTY-NOTICES.md SlintAppDir/usr/share/doc/shmingus-clips/
           cat > SlintAppDir/shmingus.desktop <<'EOF'
           [Desktop Entry]
           Name=Shmingus Clips

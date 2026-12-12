@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.12
+
+### Microphone
+- Noise suppression now uses RNNoise, bundled in the app as the pure-Rust `nnnoiseless` crate. It removes keyboards, cups and rustling that WebRTC's suppressor let through, and it runs before the gate.
+- The input sensitivity gate is laid out like Discord's: a live level bar, a draggable marker, and a dimmed region showing exactly what is muted. It applies without restarting the buffer, and the value reads "Mutes below N dB".
+- Fixed the gate measuring its own muted output, which let one quiet moment mute the microphone for the rest of a recording. Only the microphone's own probe drives it now.
+- The meter shows the level after denoising and after the microphone volume, and it restarts whenever the Audio page is shown, including when returning from the Library.
+- The microphone device picker works again. Its rows never received the click because the selection ran after the popup closed; it now opens as a full-window menu and reports the choice first.
+
+### Interface
+- Page notices sit above the page content as a strip that starts at the sidebar edge. The blocking "This version can no longer upload" banner is visually urgent instead of blending in.
+- The app checks the update feed shortly after launch and every twelve hours, and the recommended update banner no longer mentions uploads.
+- "Maximum width" is now Resolution, listed as Native, 1280×720, 1920×1080, 2560×1440 and 3840×2160.
+- Encoder names match everywhere: Auto resolves to `NVENC H.264` or `x264`, the same labels as the options.
+- The window sets the correct XDG application id, so KWin shows the app icon in the window menu instead of a generic Wayland icon.
+
+### Packaging
+- The AppImage carries `THIRD-PARTY-NOTICES.md` with the notice required by `nnnoiseless` (BSD-3-Clause).
+
 ## 0.6.11
 
 - The tray icon is the app's own icon instead of a red recording dot, so it no longer looks like the recorder indicator KDE adds while the buffer runs.

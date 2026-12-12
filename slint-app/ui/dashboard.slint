@@ -122,8 +122,8 @@ export component Dashboard inherits Rectangle {
         root.quiet-menu-y = y;
         if (kind == "encoder") {
             root.quiet-menu-items = [
-                { label: "Auto encoder", action: "0", danger: false, divider: false },
-                { label: "NVENC", action: "1", danger: false, divider: false },
+                { label: "Auto", action: "0", danger: false, divider: false },
+                { label: "NVENC H.264", action: "1", danger: false, divider: false },
                 { label: "x264", action: "2", danger: false, divider: false },
             ];
         } else if (kind == "fps") {
@@ -142,11 +142,11 @@ export component Dashboard inherits Rectangle {
             ];
         } else {
             root.quiet-menu-items = [
-                { label: "Full resolution", action: "0", danger: false, divider: false },
-                { label: "1280 px wide", action: "1", danger: false, divider: false },
-                { label: "1920 px wide", action: "2", danger: false, divider: false },
-                { label: "2560 px wide", action: "3", danger: false, divider: false },
-                { label: "3840 px wide", action: "4", danger: false, divider: false },
+                { label: "Native", action: "0", danger: false, divider: false },
+                { label: "1280×720", action: "1", danger: false, divider: false },
+                { label: "1920×1080", action: "2", danger: false, divider: false },
+                { label: "2560×1440", action: "3", danger: false, divider: false },
+                { label: "3840×2160", action: "4", danger: false, divider: false },
             ];
         }
         quiet-popup.show();

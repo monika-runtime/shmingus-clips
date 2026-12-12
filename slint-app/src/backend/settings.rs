@@ -126,6 +126,10 @@ pub struct SettingsView {
     pub mic_auto_gain: bool,
     /// Experimental: suppress steady background noise on the microphone.
     pub mic_noise_suppression: bool,
+    /// Suppression strength: 0 low, 1 moderate, 2 high, 3 very high.
+    pub mic_noise_suppression_level: u8,
+    /// Microphone gate threshold in dBFS; -60 is off.
+    pub mic_gate_db: f32,
     /// Display name of the monitor the portal captured.
     pub capture_monitor: Option<String>,
     /// PipeWire node id of the captured monitor, when one is saved.
@@ -212,6 +216,17 @@ impl SettingsStore {
                 .and_then(|audio| audio.get("micNoiseSuppression"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            mic_noise_suppression_level: audio
+                .and_then(|audio| audio.get("micNoiseSuppressionLevel"))
+                .and_then(Value::as_u64)
+                .unwrap_or(2)
+                .min(3) as u8,
+            mic_gate_db: audio
+                .and_then(|audio| audio.get("micGateDb"))
+                .and_then(Value::as_f64)
+                .map(|value| value as f32)
+                .unwrap_or(-60.0)
+                .clamp(-60.0, -6.0),
             capture_monitor: capture_monitor
                 .and_then(|monitor| monitor.get("name"))
                 .and_then(Value::as_str)
@@ -421,6 +436,21 @@ impl SettingsStore {
     /// Experimental: suppress steady background noise on the microphone.
     pub fn set_mic_noise_suppression(&mut self, value: bool) -> io::Result<()> {
         self.put_audio("micNoiseSuppression", json!(value))?;
+        self.notify_capture_reload();
+        Ok(())
+    }
+
+    /// Noise suppression strength: 0 low, 1 moderate, 2 high, 3 very high.
+    pub fn set_mic_noise_suppression_level(&mut self, value: u8) -> io::Result<()> {
+        self.put_audio("micNoiseSuppressionLevel", json!(value.min(3)))?;
+        self.notify_capture_reload();
+        Ok(())
+    }
+
+    /// Microphone gate threshold in dBFS; -60 is off.
+    pub fn set_mic_gate_db(&mut self, value: f32) -> io::Result<()> {
+        let value = value.clamp(-60.0, -6.0);
+        self.put_audio("micGateDb", json!(value))?;
         self.notify_capture_reload();
         Ok(())
     }
