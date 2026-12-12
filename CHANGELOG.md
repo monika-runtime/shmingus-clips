@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.13
+
+- The microphone gate ramps its gain instead of jumping: it opens as soon as your voice crosses the marker, waits until the input has stayed clearly below it before closing, and fades out gently. That removes the hard cuts and the chatter around the threshold.
+
 ## 0.6.12
 
 ### Microphone

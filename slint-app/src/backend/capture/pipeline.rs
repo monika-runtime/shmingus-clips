@@ -287,7 +287,9 @@ fn pipeline_thread(
         .map(|branch| branch.enabled)
         .unwrap_or(false);
     let mut mic_gate_db = spec.mic_audio.as_ref().and_then(|branch| branch.gate_db);
-    let mut mic_open = true;
+    // Smoothed gate gain and how long the input has stayed below the gate.
+    let mut mic_applied = if mic_enabled { mic_gain } else { 0.0 };
+    let mut mic_below = 0u32;
     let mut desktop_gain = spec
         .desktop_audio
         .as_ref()
@@ -333,20 +335,27 @@ fn pipeline_thread(
                                 {
                                     if let Some(peak) = peak_db(structure) {
                                         let gate = gate as f64;
-                                        // 4 dB of hysteresis keeps the gate
-                                        // from chattering at the threshold.
-                                        let open = if mic_open {
-                                            peak > gate - 4.0
-                                        } else {
-                                            peak > gate
-                                        };
-                                        mic_open = open;
-                                        if mic_enabled {
-                                            volume.set_property(
-                                                "volume",
-                                                if open { mic_gain } else { 0.0 },
-                                            );
+                                        // Open as soon as the voice crosses the
+                                        // gate, but only close after it has
+                                        // stayed clearly below it, and ramp the
+                                        // gain both ways instead of jumping.
+                                        if peak > gate {
+                                            mic_below = 0;
+                                        } else if peak <= gate - 4.0 {
+                                            mic_below = mic_below.saturating_add(1);
                                         }
+                                        let target = if mic_enabled && mic_below < 6 {
+                                            mic_gain
+                                        } else {
+                                            0.0
+                                        };
+                                        let coefficient = if target > mic_applied {
+                                            0.5
+                                        } else {
+                                            0.18
+                                        };
+                                        mic_applied += (target - mic_applied) * coefficient;
+                                        volume.set_property("volume", mic_applied);
                                     }
                                 }
                             }
@@ -376,21 +385,19 @@ fn pipeline_thread(
                 }
                 Ok(Command::SetMic(enabled)) => {
                     mic_enabled = enabled;
+                    mic_below = 0;
                     if let Some(volume) = mic_volume.as_ref() {
-                        let gain = if enabled && (mic_open || mic_gate_db.is_none()) {
-                            mic_gain
-                        } else {
-                            0.0
-                        };
-                        volume.set_property("volume", gain);
+                        mic_applied = if enabled { mic_gain } else { 0.0 };
+                        volume.set_property("volume", mic_applied);
                     }
                 }
                 Ok(Command::SetGate(gate)) => {
                     mic_gate_db = gate;
-                    mic_open = true;
+                    mic_below = 0;
                     if mic_enabled {
                         if let Some(volume) = mic_volume.as_ref() {
-                            volume.set_property("volume", mic_gain);
+                            mic_applied = mic_gain;
+                            volume.set_property("volume", mic_applied);
                         }
                     }
                 }
@@ -417,8 +424,8 @@ fn pipeline_thread(
                         mic_gain = gain as f64;
                         if mic_enabled {
                             if let Some(volume) = mic_volume.as_ref() {
-                                let open = mic_open || mic_gate_db.is_none();
-                                volume.set_property("volume", if open { mic_gain } else { 0.0 });
+                                mic_applied = mic_gain;
+                                volume.set_property("volume", mic_applied);
                             }
                         }
                     }
